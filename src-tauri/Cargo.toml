@@ -1,12 +1,12 @@
 [package]
-name = "discord-byoc"
+name = "projectd"
 version = "0.1.0"
 description = "Application Vocale & Chat BYOC (Tauri v2)"
 authors = ["0XYM0RE"]
 edition = "2024"
 
 [lib]
-name = "discord_byoc_lib"
+name = "projectd_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
