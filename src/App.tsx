@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ConnectedHome } from "./components/auth/ConnectedHome";
 import { LoginScreen } from "./components/auth/LoginScreen";
+import { ChatWorkspace } from "./components/chat/ChatWorkspace";
 import { loadDevFallbackConfig, loadStoredConfig } from "./core/config/token";
 import type { ByocConfig } from "./core/config/types";
 import { restoreSession } from "./core/supabase/auth";
@@ -62,7 +62,7 @@ function App() {
 
   if (viewState.status === "authenticated") {
     return (
-      <ConnectedHome
+      <ChatWorkspace
         config={viewState.config}
         profile={viewState.profile}
         onDisconnected={() => {

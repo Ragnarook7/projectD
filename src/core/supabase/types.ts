@@ -15,6 +15,8 @@ export type Profile = {
   updated_at: string;
 };
 
+export type ProfileSummary = Pick<Profile, "id" | "username" | "is_admin">;
+
 export type Channel = {
   id: string;
   name: string;
@@ -36,13 +38,13 @@ export type Message = {
   updated_at: string | null;
 };
 
-type EmptyRelationship = {
-  foreignKeyName: string;
-  columns: string[];
-  isOneToOne?: boolean;
-  referencedRelation: string;
-  referencedColumns: string[];
-};
+export type MessageDeliveryStatus = "sending" | "sent" | "failed";
+
+export interface ChatMessage extends Message {
+  author: ProfileSummary | null;
+  deliveryStatus: MessageDeliveryStatus;
+  errorMessage?: string;
+}
 
 export type Database = {
   public: {
@@ -66,7 +68,7 @@ export type Database = {
           status?: UserStatus;
           updated_at?: string;
         };
-        Relationships: EmptyRelationship[];
+        Relationships: [];
       };
       channels: {
         Row: Channel;
@@ -83,7 +85,15 @@ export type Database = {
           type?: ChannelType;
           position?: number;
         };
-        Relationships: EmptyRelationship[];
+        Relationships: [
+          {
+            foreignKeyName: "channels_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       messages: {
         Row: Message;
@@ -102,7 +112,22 @@ export type Database = {
           content?: string | null;
           updated_at?: string | null;
         };
-        Relationships: EmptyRelationship[];
+        Relationships: [
+          {
+            foreignKeyName: "messages_channel_id_fkey";
+            columns: ["channel_id"];
+            isOneToOne: false;
+            referencedRelation: "channels";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "messages_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
       };
     };
     Views: Record<string, never>;
