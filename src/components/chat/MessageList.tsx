@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../core/supabase/types";
+import { MediaLightbox } from "./MediaLightbox";
+import { UserAvatar } from "./UserAvatar";
 
 interface MessageListProps {
   channelName: string;
@@ -49,6 +51,9 @@ export function MessageList({
   onRetryMessage,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [lightboxMedia, setLightboxMedia] = useState<{ url: string; alt: string } | null>(
+    null,
+  );
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -59,6 +64,14 @@ export function MessageList({
 
   return (
     <div ref={containerRef} className="flex-1 overflow-y-auto px-5 py-4">
+      {lightboxMedia && (
+        <MediaLightbox
+          imageUrl={lightboxMedia.url}
+          altText={lightboxMedia.alt}
+          onClose={() => setLightboxMedia(null)}
+        />
+      )}
+
       {isLoading ? (
         <div className="flex h-full items-center justify-center">
           <p className="text-sm text-zinc-400">Chargement de #{channelName}...</p>
@@ -90,7 +103,6 @@ export function MessageList({
               {messages.map((message) => {
                 const username = message.author?.username ?? "Membre";
                 const authorIsAdmin = message.author?.is_admin ?? false;
-                const initial = username.trim().charAt(0).toUpperCase() || "?";
                 const canDelete =
                   message.deliveryStatus !== "sending" &&
                   (message.user_id === currentUserId || isAdmin);
@@ -104,8 +116,11 @@ export function MessageList({
                       isSending ? "opacity-65" : ""
                     }`}
                   >
-                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600/85 text-sm font-bold text-white">
-                      {initial}
+                    <div className="mt-0.5 shrink-0">
+                      <UserAvatar
+                        username={username}
+                        avatarUrl={message.author?.avatar_url}
+                      />
                     </div>
 
                     <div className="min-w-0 flex-1">
@@ -128,6 +143,25 @@ export function MessageList({
                         <p className="mt-0.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-zinc-200">
                           {message.content}
                         </p>
+                      )}
+
+                      {message.media_url && (
+                        <div className="mt-1.5">
+                          <img
+                            src={message.media_url}
+                            alt={message.media_type === "gif" ? "GIF KLIPY" : "Image partagée"}
+                            onClick={() =>
+                              setLightboxMedia({
+                                url: message.media_url ?? "",
+                                alt:
+                                  message.media_type === "gif"
+                                    ? "GIF KLIPY"
+                                    : "Image partagée",
+                              })
+                            }
+                            className="max-h-80 max-w-md cursor-zoom-in rounded-xl border border-zinc-800 bg-zinc-900 object-contain transition hover:border-zinc-600"
+                          />
+                        </div>
                       )}
 
                       {isFailed && (

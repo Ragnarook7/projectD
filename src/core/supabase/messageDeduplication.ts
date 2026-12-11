@@ -1,4 +1,32 @@
-import type { ChatMessage, ProfileSummary } from "./types";
+import type { ChatMessage, MediaType, Profile, ProfileSummary } from "./types";
+
+export function createOptimisticMessage(params: {
+  channelId: string;
+  profile: Profile;
+  clientNonce: string;
+  content: string | null;
+  mediaUrl: string | null;
+  mediaType: MediaType | null;
+}): ChatMessage {
+  return {
+    id: `optimistic-${params.clientNonce}`,
+    channel_id: params.channelId,
+    user_id: params.profile.id,
+    content: params.content,
+    media_url: params.mediaUrl,
+    media_type: params.mediaType,
+    client_nonce: params.clientNonce,
+    created_at: new Date().toISOString(),
+    updated_at: null,
+    author: {
+      id: params.profile.id,
+      username: params.profile.username,
+      is_admin: params.profile.is_admin,
+      avatar_url: params.profile.avatar_url,
+    },
+    deliveryStatus: "sending",
+  };
+}
 
 function compareMessagesChronologically(a: ChatMessage, b: ChatMessage): number {
   const timeDelta = Date.parse(a.created_at) - Date.parse(b.created_at);
@@ -79,7 +107,8 @@ export function patchMessageAuthor(
     }
     if (
       item.author?.username === profile.username &&
-      item.author?.is_admin === profile.is_admin
+      item.author?.is_admin === profile.is_admin &&
+      item.author?.avatar_url === profile.avatar_url
     ) {
       return item;
     }

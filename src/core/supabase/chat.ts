@@ -1,11 +1,11 @@
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import type { AppSupabaseClient } from "./client";
-import type { ChatMessage, Message, Profile, ProfileSummary } from "./types";
+import type { ChatMessage, MediaType, Message, Profile, ProfileSummary } from "./types";
 
 const DEFAULT_HISTORY_LIMIT = 50;
 
 const MESSAGE_WITH_PROFILE_SELECT =
-  "id, channel_id, user_id, content, media_url, media_type, client_nonce, created_at, updated_at, profiles(id, username, is_admin)";
+  "id, channel_id, user_id, content, media_url, media_type, client_nonce, created_at, updated_at, profiles(id, username, is_admin, avatar_url)";
 
 type JoinedMessageRow = Message & {
   profiles: ProfileSummary | null;
@@ -14,7 +14,9 @@ type JoinedMessageRow = Message & {
 export async function fetchProfilesMap(
   client: AppSupabaseClient,
 ): Promise<Map<string, ProfileSummary>> {
-  const { data, error } = await client.from("profiles").select("id, username, is_admin");
+  const { data, error } = await client
+    .from("profiles")
+    .select("id, username, is_admin, avatar_url");
   if (error) {
     throw new Error(error.message);
   }
@@ -32,7 +34,7 @@ export async function fetchSingleProfile(
 ): Promise<ProfileSummary | null> {
   const { data, error } = await client
     .from("profiles")
-    .select("id, username, is_admin")
+    .select("id, username, is_admin, avatar_url")
     .eq("id", userId)
     .maybeSingle();
 
@@ -73,8 +75,10 @@ export async function fetchChannelMessages(
 export interface SendMessageParams {
   channelId: string;
   userId: string;
-  content: string;
+  content: string | null;
   clientNonce: string;
+  mediaUrl?: string | null;
+  mediaType?: MediaType | null;
 }
 
 export async function sendChannelMessage(
@@ -87,6 +91,8 @@ export async function sendChannelMessage(
       channel_id: params.channelId,
       user_id: params.userId,
       content: params.content,
+      media_url: params.mediaUrl ?? null,
+      media_type: params.mediaType ?? null,
       client_nonce: params.clientNonce,
     })
     .select(MESSAGE_WITH_PROFILE_SELECT)
@@ -193,6 +199,7 @@ export function subscribeToChannelChat(
             id: payload.new.id,
             username: payload.new.username,
             is_admin: payload.new.is_admin,
+            avatar_url: payload.new.avatar_url,
           });
         }
       },

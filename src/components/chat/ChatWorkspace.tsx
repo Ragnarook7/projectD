@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
 import type { ByocConfig } from "../../core/config/types";
 import { signOutServer } from "../../core/supabase/auth";
 import { getSupabaseClient } from "../../core/supabase/client";
 import type { Profile } from "../../core/supabase/types";
+import { ProfileSettingsModal } from "../settings/ProfileSettingsModal";
 import { ChannelSidebar } from "./ChannelSidebar";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
@@ -12,16 +13,21 @@ import { useMessagesState } from "./useMessagesState";
 interface ChatWorkspaceProps {
   config: ByocConfig;
   profile: Profile;
+  onProfileUpdated: (profile: Profile) => void;
   onDisconnected: () => void;
 }
 
 export function ChatWorkspace({
   config,
   profile,
+  onProfileUpdated,
   onDisconnected,
 }: ChatWorkspaceProps) {
   const client = useMemo(() => getSupabaseClient(config), [config]);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const dragDepthRef = useRef(0);
 
   const {
     textChannels,
@@ -39,7 +45,9 @@ export function ChatWorkspace({
     isLoadingMessages,
     chatError,
     isRealtimeConnected,
-    sendMessage,
+    sendTextMessage,
+    sendGifMessage,
+    sendImageMessage,
     retryMessage,
     deleteMessage,
   } = useMessagesState(client, profile, activeChannelId);
@@ -51,6 +59,47 @@ export function ChatWorkspace({
       onDisconnected();
     } finally {
       setIsSigningOut(false);
+    }
+  }
+
+  function hasImageFile(dataTransfer: DataTransfer): boolean {
+    return Array.from(dataTransfer.items).some(
+      (item) => item.kind === "file" && item.type.startsWith("image/"),
+    );
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLElement>) {
+    if (!activeChannel || !hasImageFile(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingImage(true);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLElement>) {
+    if (!activeChannel || !hasImageFile(event.dataTransfer)) return;
+    event.preventDefault();
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLElement>) {
+    if (!isDraggingImage) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingImage(false);
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingImage(false);
+    if (!activeChannel) return;
+
+    const imageFile = Array.from(event.dataTransfer.files).find((file) =>
+      file.type.startsWith("image/"),
+    );
+    if (imageFile) {
+      sendImageMessage(imageFile);
     }
   }
 
@@ -67,10 +116,17 @@ export function ChatWorkspace({
         onSelectChannel={setActiveChannelId}
         onCreateChannel={createChannel}
         onDeleteChannel={deleteChannel}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         onSignOut={handleSignOut}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col bg-zinc-950">
+      <main
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className="relative flex min-w-0 flex-1 flex-col bg-zinc-950"
+      >
         <header className="flex h-13 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-lg font-semibold text-zinc-500">#</span>
@@ -103,8 +159,12 @@ export function ChatWorkspace({
             />
             <MessageComposer
               channelName={activeChannel.name}
+              klipyApiKey={config.klipyApiKey}
+              userId={profile.id}
               disabled={!activeChannel}
-              onSend={sendMessage}
+              onSendText={sendTextMessage}
+              onSendGif={sendGifMessage}
+              onSendImage={sendImageMessage}
             />
           </>
         ) : (
@@ -112,7 +172,29 @@ export function ChatWorkspace({
             Aucun salon textuel disponible.
           </div>
         )}
+
+        {isDraggingImage && activeChannel && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-indigo-400 bg-indigo-950/60 backdrop-blur-xs">
+            <div className="rounded-2xl border border-indigo-400/50 bg-zinc-900/90 px-6 py-4 text-center shadow-2xl">
+              <p className="text-sm font-semibold text-white">
+                Déposez l&apos;image dans #{activeChannel.name}
+              </p>
+              <p className="mt-1 text-xs text-zinc-400">
+                Compression WebP automatique (ou GIF animé jusqu&apos;à 3 Mo)
+              </p>
+            </div>
+          </div>
+        )}
       </main>
+
+      {isSettingsOpen && (
+        <ProfileSettingsModal
+          client={client}
+          profile={profile}
+          onClose={() => setIsSettingsOpen(false)}
+          onProfileUpdated={onProfileUpdated}
+        />
+      )}
     </div>
   );
 }

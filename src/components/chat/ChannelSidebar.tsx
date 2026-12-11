@@ -16,6 +16,7 @@ interface ChannelSidebarProps {
   onSelectChannel: (channelId: string) => void;
   onCreateChannel: (name: string) => Promise<void>;
   onDeleteChannel: (channel: Channel) => Promise<void>;
+  onOpenSettings: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -30,6 +31,7 @@ export function ChannelSidebar({
   onSelectChannel,
   onCreateChannel,
   onDeleteChannel,
+  onOpenSettings,
   onSignOut,
 }: ChannelSidebarProps) {
   const [isCreating, setIsCreating] = useState(false);
@@ -221,6 +223,7 @@ export function ChannelSidebar({
         config={config}
         profile={profile}
         isSigningOut={isSigningOut}
+        onOpenSettings={onOpenSettings}
         onSignOut={onSignOut}
       />
     </aside>
