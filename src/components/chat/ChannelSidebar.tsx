@@ -3,6 +3,9 @@ import { getHostnameLabel } from "../../core/config/clipboard";
 import type { ByocConfig } from "../../core/config/types";
 import { isProtectedDefaultChannel } from "../../core/supabase/channels";
 import type { Channel, Profile } from "../../core/supabase/types";
+import type { VoiceSessionController } from "../voice/useVoiceSession";
+import { VoiceChannelSection } from "../voice/VoiceChannelSection";
+import { VoiceControlPanel } from "../voice/VoiceControlPanel";
 import { UserProfileCard } from "./UserProfileCard";
 
 interface ChannelSidebarProps {
@@ -13,8 +16,10 @@ interface ChannelSidebarProps {
   activeChannelId: string | null;
   channelError: string | null;
   isSigningOut: boolean;
+  voice: VoiceSessionController;
   onSelectChannel: (channelId: string) => void;
   onCreateChannel: (name: string) => Promise<void>;
+  onCreateVoiceChannel: (name: string) => Promise<void>;
   onDeleteChannel: (channel: Channel) => Promise<void>;
   onOpenSettings: () => void;
   onSignOut: () => Promise<void>;
@@ -28,8 +33,10 @@ export function ChannelSidebar({
   activeChannelId,
   channelError,
   isSigningOut,
+  voice,
   onSelectChannel,
   onCreateChannel,
+  onCreateVoiceChannel,
   onDeleteChannel,
   onOpenSettings,
   onSignOut,
@@ -188,36 +195,35 @@ export function ChannelSidebar({
           })}
         </ul>
 
-        <div className="mt-6 border-t border-zinc-800/70 pt-3">
-          <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-              Salons vocaux
-            </span>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">
-              Bientôt
-            </span>
-          </div>
-          {voiceChannels.length > 0 ? (
-            <ul className="space-y-0.5 opacity-50">
-              {voiceChannels.map((channel) => (
-                <li
-                  key={channel.id}
-                  className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-zinc-500"
-                >
-                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 shrink-0">
-                    <path d="M10 3.75a.75.75 0 00-1.264-.546L4.703 7H3.167a.75.75 0 00-.7.48A6.985 6.985 0 002 10c0 .887.165 1.737.468 2.52.111.29.39.48.7.48h1.535l4.033 3.796A.75.75 0 0010 16.25V3.75z" />
-                  </svg>
-                  <span className="truncate">{channel.name}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="px-2.5 py-1 text-xs text-zinc-600">
-              Connexion vocale disponible prochainement
-            </p>
-          )}
-        </div>
+        <VoiceChannelSection
+          voiceChannels={voiceChannels}
+          isAdmin={profile.is_admin}
+          activeVoiceChannelId={
+            voice.snapshot.phase === "disconnected" || voice.snapshot.phase === "error"
+              ? null
+              : voice.snapshot.channelId
+          }
+          presenceByChannel={voice.presenceByChannel}
+          speakingUserIds={voice.speakingUserIds}
+          onJoinVoiceChannel={voice.joinVoiceChannel}
+          onCreateVoiceChannel={onCreateVoiceChannel}
+          onDeleteChannel={onDeleteChannel}
+        />
       </div>
+
+      <VoiceControlPanel
+        snapshot={voice.snapshot}
+        inputDevices={voice.inputDevices}
+        outputDevices={voice.outputDevices}
+        sinkIdSupported={voice.sinkIdSupported}
+        onToggleMute={voice.toggleMute}
+        onToggleDeafen={voice.toggleDeafen}
+        onDisconnect={voice.disconnectVoice}
+        onSelectInputDevice={voice.selectInputDevice}
+        onSelectOutputDevice={voice.selectOutputDevice}
+        onRefreshDevices={voice.refreshDevices}
+        onClearError={voice.clearVoiceError}
+      />
 
       <UserProfileCard
         config={config}

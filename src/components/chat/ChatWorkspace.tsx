@@ -4,6 +4,7 @@ import { signOutServer } from "../../core/supabase/auth";
 import { getSupabaseClient } from "../../core/supabase/client";
 import type { Profile } from "../../core/supabase/types";
 import { ProfileSettingsModal } from "../settings/ProfileSettingsModal";
+import { useVoiceSession } from "../voice/useVoiceSession";
 import { ChannelSidebar } from "./ChannelSidebar";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
@@ -29,6 +30,8 @@ export function ChatWorkspace({
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const dragDepthRef = useRef(0);
 
+  const voice = useVoiceSession(client, profile);
+
   const {
     textChannels,
     voiceChannels,
@@ -37,8 +40,11 @@ export function ChatWorkspace({
     channelError,
     setActiveChannelId,
     createChannel,
+    createVoiceChannel,
     deleteChannel,
-  } = useChannelsState(client, profile.id);
+  } = useChannelsState(client, profile.id, (deletedId) => {
+    void voice.handleVoiceChannelDeleted(deletedId);
+  });
 
   const {
     messages,
@@ -55,6 +61,7 @@ export function ChatWorkspace({
   async function handleSignOut() {
     setIsSigningOut(true);
     try {
+      await voice.teardownVoice();
       await signOutServer(config);
       onDisconnected();
     } finally {
@@ -118,8 +125,10 @@ export function ChatWorkspace({
         activeChannelId={activeChannelId}
         channelError={channelError}
         isSigningOut={isSigningOut}
+        voice={voice}
         onSelectChannel={setActiveChannelId}
         onCreateChannel={createChannel}
+        onCreateVoiceChannel={createVoiceChannel}
         onDeleteChannel={deleteChannel}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onSignOut={handleSignOut}
@@ -196,6 +205,14 @@ export function ChatWorkspace({
         <ProfileSettingsModal
           client={client}
           profile={profile}
+          inputDevices={voice.inputDevices}
+          outputDevices={voice.outputDevices}
+          selectedInputDeviceId={voice.snapshot.selectedInputDeviceId}
+          selectedOutputDeviceId={voice.snapshot.selectedOutputDeviceId}
+          sinkIdSupported={voice.sinkIdSupported}
+          onSelectInputDevice={voice.selectInputDevice}
+          onSelectOutputDevice={voice.selectOutputDevice}
+          onRefreshDevices={voice.refreshDevices}
           onClose={() => setIsSettingsOpen(false)}
           onProfileUpdated={onProfileUpdated}
         />
