@@ -65,6 +65,13 @@ function App() {
       <ChatWorkspace
         config={viewState.config}
         profile={viewState.profile}
+        onProfileUpdated={(updatedProfile) => {
+          setViewState((prev) =>
+            prev.status === "authenticated"
+              ? { ...prev, profile: updatedProfile }
+              : prev,
+          );
+        }}
         onDisconnected={() => {
           setViewState({
             status: "unauthenticated",

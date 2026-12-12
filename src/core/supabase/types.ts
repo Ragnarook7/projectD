@@ -15,7 +15,7 @@ export type Profile = {
   updated_at: string;
 };
 
-export type ProfileSummary = Pick<Profile, "id" | "username" | "is_admin">;
+export type ProfileSummary = Pick<Profile, "id" | "username" | "is_admin" | "avatar_url">;
 
 export type Channel = {
   id: string;

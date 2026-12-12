@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { KlipyGifItem } from "../../core/media/klipy";
 import {
   deleteChannelMessage,
   fetchChannelMessages,
-  fetchProfilesMap,
-  fetchSingleProfile,
   sendChannelMessage,
   subscribeToChannelChat,
 } from "../../core/supabase/chat";
 import type { AppSupabaseClient } from "../../core/supabase/client";
 import {
+  createOptimisticMessage,
   mergeChatMessages,
-  patchMessageAuthor,
+  patchMessageByNonce,
   removeChatMessage,
   upsertChatMessage,
 } from "../../core/supabase/messageDeduplication";
-import type { ChatMessage, Message, Profile, ProfileSummary } from "../../core/supabase/types";
+import { deleteMediaFileByUrl } from "../../core/supabase/storage";
+import type { ChatMessage, MediaType, Profile } from "../../core/supabase/types";
+import { useChatImageQueue } from "./useChatImageQueue";
+import { useProfileAuthorCache } from "./useProfileAuthorCache";
 
 export function useMessagesState(
   client: AppSupabaseClient,
@@ -25,46 +28,13 @@ export function useMessagesState(
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
+  const activeChannelIdRef = useRef<string | null>(activeChannelId);
+  activeChannelIdRef.current = activeChannelId;
 
-  const profilesCacheRef = useRef<Map<string, ProfileSummary>>(
-    new Map([[profile.id, { id: profile.id, username: profile.username, is_admin: profile.is_admin }]]),
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchProfilesMap(client)
-      .then((map) => {
-        if (!cancelled) {
-          map.forEach((summary, id) => profilesCacheRef.current.set(id, summary));
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [client]);
-
-  const hydrateRealtimeMessage = useCallback(
-    (rawMessage: Message) => {
-      const cachedAuthor = profilesCacheRef.current.get(rawMessage.user_id) ?? null;
-      setMessages((prev) =>
-        upsertChatMessage(prev, {
-          ...rawMessage,
-          author: cachedAuthor,
-          deliveryStatus: "sent",
-        }),
-      );
-
-      if (!cachedAuthor) {
-        void fetchSingleProfile(client, rawMessage.user_id).then((fetchedProfile) => {
-          if (!fetchedProfile) return;
-          profilesCacheRef.current.set(fetchedProfile.id, fetchedProfile);
-          setMessages((prev) => patchMessageAuthor(prev, fetchedProfile));
-        });
-      }
-    },
-    [client],
-  );
+  const { upsertAuthorProfile, resolveAuthor, rememberHistoryAuthors } =
+    useProfileAuthorCache(client, profile, setMessages);
+  const { registerPending, getPending, discardPending, uploadPendingImage } =
+    useChatImageQueue(client, profile.id, activeChannelId);
 
   useEffect(() => {
     if (!activeChannelId) {
@@ -82,9 +52,7 @@ export function useMessagesState(
     void fetchChannelMessages(client, activeChannelId)
       .then((history) => {
         if (cancelled) return;
-        for (const msg of history) {
-          if (msg.author) profilesCacheRef.current.set(msg.author.id, msg.author);
-        }
+        rememberHistoryAuthors(history);
         setMessages((prev) => mergeChatMessages(prev, history));
       })
       .catch((error: unknown) => {
@@ -102,16 +70,17 @@ export function useMessagesState(
 
     const unsubscribe = subscribeToChannelChat(client, activeChannelId, {
       onMessageUpsert: (rawMessage) => {
-        if (!cancelled && rawMessage.channel_id === activeChannelId) {
-          hydrateRealtimeMessage(rawMessage);
-        }
+        if (cancelled || rawMessage.channel_id !== activeChannelId) return;
+        const author = resolveAuthor(rawMessage.user_id);
+        setMessages((prev) =>
+          upsertChatMessage(prev, { ...rawMessage, author, deliveryStatus: "sent" }),
+        );
       },
       onMessageDelete: (deletedId) => {
         if (!cancelled) setMessages((prev) => removeChatMessage(prev, deletedId));
       },
       onProfileUpsert: (updatedProfile) => {
-        profilesCacheRef.current.set(updatedProfile.id, updatedProfile);
-        if (!cancelled) setMessages((prev) => patchMessageAuthor(prev, updatedProfile));
+        if (!cancelled) upsertAuthorProfile(updatedProfile);
       },
       onStatusChange: (connected) => {
         if (!cancelled) setIsRealtimeConnected(connected);
@@ -119,7 +88,9 @@ export function useMessagesState(
       onReconnect: () => {
         void fetchChannelMessages(client, activeChannelId)
           .then((latest) => {
-            if (!cancelled) setMessages((prev) => mergeChatMessages(prev, latest));
+            if (cancelled) return;
+            rememberHistoryAuthors(latest);
+            setMessages((prev) => mergeChatMessages(prev, latest));
           })
           .catch(() => undefined);
       },
@@ -129,75 +100,117 @@ export function useMessagesState(
       cancelled = true;
       unsubscribe();
     };
-  }, [client, activeChannelId, hydrateRealtimeMessage]);
+  }, [client, activeChannelId, rememberHistoryAuthors, resolveAuthor, upsertAuthorProfile]);
 
-  async function dispatchMessage(content: string, clientNonce: string, channelId: string) {
+  function patchOptimistic(
+    channelId: string,
+    clientNonce: string,
+    patch: Partial<Pick<ChatMessage, "deliveryStatus" | "errorMessage" | "media_url">>,
+  ) {
+    if (activeChannelIdRef.current !== channelId) return;
+    setMessages((prev) => patchMessageByNonce(prev, clientNonce, patch));
+  }
+
+  async function dispatchMessage(
+    channelId: string,
+    clientNonce: string,
+    content: string | null,
+    mediaUrl: string | null,
+    mediaType: MediaType | null,
+  ) {
     try {
       const persisted = await sendChannelMessage(client, {
         channelId,
         userId: profile.id,
         content,
+        mediaUrl,
+        mediaType,
         clientNonce,
       });
-      setMessages((prev) => upsertChatMessage(prev, persisted));
+      if (activeChannelIdRef.current === channelId) {
+        setMessages((prev) => upsertChatMessage(prev, persisted));
+      }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Impossible d'envoyer le message.";
-      setMessages((prev) =>
-        prev.map((item) =>
-          item.client_nonce === clientNonce
-            ? { ...item, deliveryStatus: "failed", errorMessage }
-            : item,
-        ),
-      );
+      patchOptimistic(channelId, clientNonce, {
+        deliveryStatus: "failed",
+        errorMessage: error instanceof Error ? error.message : "Impossible d'envoyer le message.",
+      });
     }
   }
 
-  function sendMessage(content: string) {
-    if (!activeChannelId) {
+  function enqueueMessage(
+    content: string | null,
+    mediaUrl: string | null,
+    mediaType: MediaType | null,
+    clientNonce = crypto.randomUUID(),
+  ): string | null {
+    if (!activeChannelId) return null;
+    const optimistic = createOptimisticMessage({
+      channelId: activeChannelId,
+      profile,
+      clientNonce,
+      content,
+      mediaUrl,
+      mediaType,
+    });
+    setMessages((prev) => upsertChatMessage(prev, optimistic));
+    return clientNonce;
+  }
+
+  function sendTextMessage(content: string) {
+    const channelId = activeChannelId;
+    const nonce = enqueueMessage(content, null, null);
+    if (nonce && channelId) void dispatchMessage(channelId, nonce, content, null, null);
+  }
+
+  function sendGifMessage(gif: KlipyGifItem) {
+    const channelId = activeChannelId;
+    const nonce = enqueueMessage(null, gif.sendUrl, "gif");
+    if (nonce && channelId) void dispatchMessage(channelId, nonce, null, gif.sendUrl, "gif");
+  }
+
+  function runImageUpload(channelId: string, nonce: string, file: File, previewUrl: string) {
+    void uploadPendingImage(
+      nonce,
+      file,
+      previewUrl,
+      async (publicUrl) => {
+        patchOptimistic(channelId, nonce, { media_url: publicUrl });
+        await dispatchMessage(channelId, nonce, null, publicUrl, "image");
+      },
+      (errorMessage) =>
+        patchOptimistic(channelId, nonce, { deliveryStatus: "failed", errorMessage }),
+    );
+  }
+
+  function sendImageMessage(file: File) {
+    if (!activeChannelId) return;
+    setChatError(null);
+    const previewUrl = URL.createObjectURL(file);
+    const nonce = enqueueMessage(null, previewUrl, "image");
+    if (!nonce) {
+      URL.revokeObjectURL(previewUrl);
       return;
     }
-
-    const clientNonce = crypto.randomUUID();
-    const optimistic: ChatMessage = {
-      id: `optimistic-${clientNonce}`,
-      channel_id: activeChannelId,
-      user_id: profile.id,
-      content,
-      media_url: null,
-      media_type: null,
-      client_nonce: clientNonce,
-      created_at: new Date().toISOString(),
-      updated_at: null,
-      author: {
-        id: profile.id,
-        username: profile.username,
-        is_admin: profile.is_admin,
-      },
-      deliveryStatus: "sending",
-    };
-
-    setMessages((prev) => upsertChatMessage(prev, optimistic));
-    void dispatchMessage(content, clientNonce, activeChannelId);
+    registerPending(nonce, file, previewUrl);
+    runImageUpload(activeChannelId, nonce, file, previewUrl);
   }
 
   function retryMessage(message: ChatMessage) {
-    if (!message.content || !message.client_nonce) {
+    if (!message.client_nonce) return;
+    const nonce = message.client_nonce;
+    patchOptimistic(message.channel_id, nonce, { deliveryStatus: "sending", errorMessage: undefined });
+    const pending = getPending(nonce);
+    if (pending) {
+      runImageUpload(message.channel_id, nonce, pending.file, pending.previewUrl);
       return;
     }
-    const nonce = message.client_nonce;
-    setMessages((prev) =>
-      prev.map((item) =>
-        item.client_nonce === nonce
-          ? { ...item, deliveryStatus: "sending", errorMessage: undefined }
-          : item,
-      ),
-    );
-    void dispatchMessage(message.content, nonce, message.channel_id);
+    void dispatchMessage(message.channel_id, nonce, message.content, message.media_url, message.media_type);
   }
 
   async function deleteMessage(message: ChatMessage) {
     if (message.deliveryStatus === "failed" && message.id.startsWith("optimistic-")) {
+      discardPending(message.client_nonce, message.media_url);
       setMessages((prev) => removeChatMessage(prev, message.id));
       return;
     }
@@ -206,10 +219,11 @@ export function useMessagesState(
     try {
       await deleteChannelMessage(client, message.id);
       setMessages((prev) => removeChatMessage(prev, message.id));
+      if (message.media_type === "image" && message.user_id === profile.id) {
+        void deleteMediaFileByUrl(client, message.media_url);
+      }
     } catch (error) {
-      setChatError(
-        error instanceof Error ? error.message : "Impossible de supprimer le message.",
-      );
+      setChatError(error instanceof Error ? error.message : "Impossible de supprimer le message.");
     }
   }
 
@@ -218,7 +232,9 @@ export function useMessagesState(
     isLoadingMessages,
     chatError,
     isRealtimeConnected,
-    sendMessage,
+    sendTextMessage,
+    sendGifMessage,
+    sendImageMessage,
     retryMessage,
     deleteMessage,
   };
