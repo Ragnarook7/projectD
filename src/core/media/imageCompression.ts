@@ -1,9 +1,3 @@
-export interface CompressedImageResult {
-  blob: Blob;
-  contentType: "image/webp" | "image/gif";
-  extension: "webp" | "gif";
-}
-
 export function isGifFile(file: File): boolean {
   return file.type === "image/gif" || file.name.toLowerCase().endsWith(".gif");
 }
@@ -108,7 +102,7 @@ export async function compressImageToWebP(
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, "image/webp", quality);
     });
-    if (!blob) {
+    if (!blob || (blob.type && blob.type !== "image/webp")) {
       throw new Error("Échec de la conversion de l'image en WebP.");
     }
     return blob;

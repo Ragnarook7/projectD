@@ -153,6 +153,7 @@ export function MessageComposer({
 
           <button
             type="button"
+            data-klipy-toggle="true"
             disabled={disabled}
             onClick={() => setIsGifPickerOpen((prev) => !prev)}
             title="Envoyer un GIF KLIPY"

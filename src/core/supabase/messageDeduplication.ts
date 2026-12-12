@@ -96,6 +96,16 @@ export function removeChatMessage(list: ChatMessage[], messageId: string): ChatM
   return list.filter((item) => item.id !== messageId);
 }
 
+export function patchMessageByNonce(
+  list: ChatMessage[],
+  clientNonce: string,
+  patch: Partial<Pick<ChatMessage, "deliveryStatus" | "errorMessage" | "media_url">>,
+): ChatMessage[] {
+  return list.map((item) =>
+    item.client_nonce === clientNonce ? { ...item, ...patch } : item,
+  );
+}
+
 export function patchMessageAuthor(
   list: ChatMessage[],
   profile: ProfileSummary,

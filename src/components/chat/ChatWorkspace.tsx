@@ -62,9 +62,16 @@ export function ChatWorkspace({
     }
   }
 
+  function isImageFileCandidate(file: File): boolean {
+    return (
+      file.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name)
+    );
+  }
+
   function hasImageFile(dataTransfer: DataTransfer): boolean {
     return Array.from(dataTransfer.items).some(
-      (item) => item.kind === "file" && item.type.startsWith("image/"),
+      (item) => item.kind === "file" && (item.type.startsWith("image/") || item.type === ""),
     );
   }
 
@@ -95,9 +102,7 @@ export function ChatWorkspace({
     setIsDraggingImage(false);
     if (!activeChannel) return;
 
-    const imageFile = Array.from(event.dataTransfer.files).find((file) =>
-      file.type.startsWith("image/"),
-    );
+    const imageFile = Array.from(event.dataTransfer.files).find(isImageFileCandidate);
     if (imageFile) {
       sendImageMessage(imageFile);
     }

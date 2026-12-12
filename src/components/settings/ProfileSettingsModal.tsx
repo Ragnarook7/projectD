@@ -1,7 +1,6 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { uploadProfileAvatar, uploadProfileBanner } from "../../core/media/profileMediaUpload";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { saveProfileChanges } from "../../core/media/profileMediaUpload";
 import type { AppSupabaseClient } from "../../core/supabase/client";
-import { updateMyProfile } from "../../core/supabase/profiles";
 import type { Profile } from "../../core/supabase/types";
 import { UserAvatar } from "../chat/UserAvatar";
 
@@ -27,6 +26,8 @@ export function ProfileSettingsModal({
   const [clearBanner, setClearBanner] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const avatarBlobRef = useRef<string | null>(null);
+  const bannerBlobRef = useRef<string | null>(null);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -40,20 +41,30 @@ export function ProfileSettingsModal({
 
   useEffect(() => {
     return () => {
-      if (avatarPreviewUrl?.startsWith("blob:")) URL.revokeObjectURL(avatarPreviewUrl);
-      if (bannerPreviewUrl?.startsWith("blob:")) URL.revokeObjectURL(bannerPreviewUrl);
+      if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
+      if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
     };
-  }, [avatarPreviewUrl, bannerPreviewUrl]);
+  }, []);
+
+  function replacePreviewBlob(ref: { current: string | null }, file: File | null): string | null {
+    if (ref.current) {
+      URL.revokeObjectURL(ref.current);
+      ref.current = null;
+    }
+    if (!file) return null;
+    const blobUrl = URL.createObjectURL(file);
+    ref.current = blobUrl;
+    return blobUrl;
+  }
 
   function handleAvatarChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setErrorMessage(null);
-    if (avatarPreviewUrl?.startsWith("blob:")) URL.revokeObjectURL(avatarPreviewUrl);
     setPendingAvatar(file);
     setClearAvatar(false);
-    setAvatarPreviewUrl(URL.createObjectURL(file));
+    setAvatarPreviewUrl(replacePreviewBlob(avatarBlobRef, file));
   }
 
   function handleBannerChange(event: ChangeEvent<HTMLInputElement>) {
@@ -61,10 +72,9 @@ export function ProfileSettingsModal({
     event.target.value = "";
     if (!file) return;
     setErrorMessage(null);
-    if (bannerPreviewUrl?.startsWith("blob:")) URL.revokeObjectURL(bannerPreviewUrl);
     setPendingBanner(file);
     setClearBanner(false);
-    setBannerPreviewUrl(URL.createObjectURL(file));
+    setBannerPreviewUrl(replacePreviewBlob(bannerBlobRef, file));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -73,22 +83,14 @@ export function ProfileSettingsModal({
     setIsSaving(true);
 
     try {
-      let nextAvatarUrl = clearAvatar ? null : profile.avatar_url;
-      let nextBannerUrl = clearBanner ? null : profile.banner_url;
-
-      if (pendingAvatar) {
-        nextAvatarUrl = await uploadProfileAvatar(client, profile.id, pendingAvatar);
-      }
-      if (pendingBanner) {
-        nextBannerUrl = await uploadProfileBanner(client, profile.id, pendingBanner);
-      }
-
-      const updated = await updateMyProfile(client, profile.id, {
+      const updated = await saveProfileChanges(client, {
+        profile,
         username,
-        avatarUrl: nextAvatarUrl,
-        bannerUrl: nextBannerUrl,
+        pendingAvatar,
+        pendingBanner,
+        clearAvatar,
+        clearBanner,
       });
-
       onProfileUpdated(updated);
       onClose();
     } catch (error) {
@@ -136,6 +138,7 @@ export function ProfileSettingsModal({
                 type="button"
                 disabled={isSaving}
                 onClick={() => {
+                  replacePreviewBlob(bannerBlobRef, null);
                   setPendingBanner(null);
                   setBannerPreviewUrl(null);
                   setClearBanner(true);
@@ -175,6 +178,7 @@ export function ProfileSettingsModal({
                   type="button"
                   disabled={isSaving}
                   onClick={() => {
+                    replacePreviewBlob(avatarBlobRef, null);
                     setPendingAvatar(null);
                     setAvatarPreviewUrl(null);
                     setClearAvatar(true);

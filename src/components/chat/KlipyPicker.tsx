@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchKlipyGifs, type KlipyGifItem } from "../../core/media/klipy";
 
 interface KlipyPickerProps {
@@ -19,6 +19,31 @@ export function KlipyPicker({
   const [gifs, setGifs] = useState<KlipyGifItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    function handleMouseDown(event: MouseEvent) {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      if (pickerRef.current?.contains(target) || target.closest("[data-klipy-toggle='true']")) {
+        return;
+      }
+      onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [onClose]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -71,6 +96,7 @@ export function KlipyPicker({
 
   return (
     <div
+      ref={pickerRef}
       role="dialog"
       aria-label="Sélecteur de GIFs KLIPY"
       className="absolute right-5 bottom-full z-30 mb-2 flex h-96 w-88 flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-900 shadow-2xl"

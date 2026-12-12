@@ -74,12 +74,17 @@ function parseKlipyItem(raw: unknown): KlipyGifItem | null {
     readNestedUrl(fileContainer, ["xs", "gif", "url"]) ??
     readNestedUrl(fileContainer, ["md", "webp", "url"]) ??
     readNestedUrl(fileContainer, ["sm", "webp", "url"]) ??
-    readNestedUrl(fileContainer, ["hd", "gif", "url"]);
+    readNestedUrl(fileContainer, ["hd", "gif", "url"]) ??
+    readNestedUrl(fileContainer, ["gif", "url"]) ??
+    readNestedUrl(fileContainer, ["webp", "url"]);
 
   const sendUrl =
     readNestedUrl(fileContainer, ["hd", "gif", "url"]) ??
     readNestedUrl(fileContainer, ["md", "gif", "url"]) ??
     readNestedUrl(fileContainer, ["sm", "gif", "url"]) ??
+    readNestedUrl(fileContainer, ["gif", "url"]) ??
+    readNestedUrl(fileContainer, ["hd", "webp", "url"]) ??
+    readNestedUrl(fileContainer, ["webp", "url"]) ??
     previewUrl;
 
   if (!previewUrl || !sendUrl) {
@@ -109,6 +114,9 @@ async function fetchKlipyEndpoint(url: string, signal?: AbortSignal): Promise<Kl
   }
 
   const json: unknown = await response.json();
+  if (isRecord(json) && json.result === false) {
+    throw new Error("L'API KLIPY a refusé la requête (vérifiez la clé API KLIPY).");
+  }
   const rawItems = extractItemsArray(json);
   const items: KlipyGifItem[] = [];
   const seenIds = new Set<string>();

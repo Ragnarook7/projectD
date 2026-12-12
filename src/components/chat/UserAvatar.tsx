@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 interface UserAvatarProps {
   username: string;
   avatarUrl: string | null | undefined;
@@ -11,13 +13,19 @@ export function UserAvatar({
   sizeClass = "h-9 w-9",
   textSizeClass = "text-sm",
 }: UserAvatarProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const initial = username.trim().charAt(0).toUpperCase() || "?";
 
-  if (avatarUrl) {
+  useEffect(() => {
+    setFailedUrl(null);
+  }, [avatarUrl]);
+
+  if (avatarUrl && failedUrl !== avatarUrl) {
     return (
       <img
         src={avatarUrl}
         alt={username}
+        onError={() => setFailedUrl(avatarUrl)}
         className={`${sizeClass} shrink-0 rounded-full border border-zinc-700/70 bg-zinc-800 object-cover`}
       />
     );
