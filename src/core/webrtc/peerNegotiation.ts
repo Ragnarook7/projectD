@@ -106,6 +106,10 @@ export async function sendOfferToPeer(params: {
   });
 }
 
+function isPeerClosed(pc: RTCPeerConnection): boolean {
+  return pc.signalingState === "closed";
+}
+
 export async function handleIncomingOffer(params: {
   peer: ManagedPeer;
   sdp: string;
@@ -114,14 +118,20 @@ export async function handleIncomingOffer(params: {
   sendSignal: (signal: VoiceSignalPayload) => Promise<void>;
 }): Promise<void> {
   const { peer, sdp, channelId, localUserId, sendSignal } = params;
-  if (peer.pc.signalingState === "closed") {
+  if (isPeerClosed(peer.pc)) {
     return;
   }
   await peer.pc.setRemoteDescription({ type: "offer", sdp });
   peer.hasRemoteDescription = true;
   await flushPendingIceCandidates(peer);
+  if (isPeerClosed(peer.pc)) {
+    return;
+  }
 
   const answer = await peer.pc.createAnswer();
+  if (isPeerClosed(peer.pc)) {
+    return;
+  }
   const tunedSdp = prioritizeOpus48kHz(answer.sdp ?? "");
   await peer.pc.setLocalDescription({ type: "answer", sdp: tunedSdp });
   await sendSignal({
@@ -165,6 +175,14 @@ export async function replacePeerAudioTrack(
   if (audioSender) {
     await audioSender.replaceTrack(newTrack).catch(() => undefined);
   }
+}
+
+export function isManagedPeerDead(peer: ManagedPeer): boolean {
+  return (
+    peer.pc.signalingState === "closed" ||
+    peer.pc.connectionState === "failed" ||
+    peer.pc.connectionState === "closed"
+  );
 }
 
 export function disposeManagedPeer(peer: ManagedPeer): void {

@@ -62,7 +62,7 @@ export async function listAudioDevices(): Promise<{
   const seenOutputs = new Set<string>();
 
   for (const device of devices) {
-    if (device.kind === "audioinput" && device.deviceId && !seenInputs.has(device.deviceId)) {
+    if (device.kind === "audioinput" && device.deviceId && device.deviceId !== "default" && !seenInputs.has(device.deviceId)) {
       seenInputs.add(device.deviceId);
       inputs.push({
         deviceId: device.deviceId,
@@ -72,6 +72,7 @@ export async function listAudioDevices(): Promise<{
     } else if (
       device.kind === "audiooutput" &&
       device.deviceId &&
+      device.deviceId !== "default" &&
       !seenOutputs.has(device.deviceId)
     ) {
       seenOutputs.add(device.deviceId);
@@ -88,28 +89,36 @@ export async function listAudioDevices(): Promise<{
 
 export function formatMicrophoneError(error: unknown): string {
   if (error instanceof DOMException) {
+    const detail = `${error.name}: ${error.message || "sans message"}`;
     if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
-      return "Accès au microphone refusé. Autorisez le micro pour rejoindre le salon vocal.";
+      return `Accès au microphone refusé. Autorisez le micro pour rejoindre le salon vocal. (${detail})`;
     }
     if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
-      return "Aucun microphone détecté sur cet appareil.";
+      return `Aucun microphone détecté sur cet appareil. (${detail})`;
     }
     if (error.name === "NotReadableError" || error.name === "TrackStartError") {
-      return "Le microphone est occupé ou inaccessible par le système.";
+      return `Le microphone est occupé ou inaccessible par le système. (${detail})`;
     }
     if (error.name === "OverconstrainedError") {
-      return "Le périphérique microphone sélectionné n'est plus disponible.";
+      return `Le périphérique microphone sélectionné n'est plus disponible. (${detail})`;
     }
+    return detail;
   }
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
+  if (error instanceof Error) {
+    return `${error.name}: ${error.message || "sans message"}`;
   }
-  return "Impossible d'accéder au microphone.";
+  return `Impossible d'accéder au microphone (${String(error)}).`;
 }
 
 export async function captureMicrophoneStream(deviceId: string): Promise<MediaStream> {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-    throw new Error("La capture audio WebRTC n'est pas supportée dans cet environnement.");
+    const secure = typeof isSecureContext === "boolean" ? String(isSecureContext) : "unavailable";
+    const hasMediaDevices = Boolean(navigator.mediaDevices);
+    const hasGetUserMedia = Boolean(navigator.mediaDevices?.getUserMedia);
+    const rtcType = typeof RTCPeerConnection;
+    throw new Error(
+      `Capture audio indisponible [isSecureContext=${secure}, mediaDevices=${hasMediaDevices}, getUserMedia=${hasGetUserMedia}, RTCPeerConnection=${rtcType}].`,
+    );
   }
 
   const baseAudioConstraints: MediaTrackConstraints = {

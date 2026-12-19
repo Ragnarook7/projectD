@@ -186,7 +186,10 @@ export function VoiceChannelSection({
                 {members.length > 0 && (
                   <ul className="mt-1 ml-5 space-y-1 border-l border-zinc-800/80 pl-2.5">
                     {members.map((member) => {
-                      const isSpeaking = speakingUserIds.has(member.userId);
+                      const isSpeaking =
+                        !member.isMuted &&
+                        !member.isDeafened &&
+                        speakingUserIds.has(member.userId);
                       return (
                         <li
                           key={member.userId}

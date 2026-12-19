@@ -90,3 +90,9 @@ export type VoiceSignalPayload =
   | VoiceOfferSignal
   | VoiceAnswerSignal
   | VoiceIceCandidateSignal;
+
+export interface VoiceMachineCallbacks {
+  onSnapshotChange: (snapshot: VoiceSessionSnapshot) => void;
+  onPresenceByChannelChange: (byChannel: Map<string, VoicePresenceMember[]>) => void;
+  onSpeakingChange: (speakingUserIds: ReadonlySet<string>) => void;
+}

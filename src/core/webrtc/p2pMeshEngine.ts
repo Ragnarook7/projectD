@@ -6,6 +6,7 @@ import {
   disposeManagedPeer,
   handleIncomingAnswer,
   handleIncomingOffer,
+  isManagedPeerDead,
   refreshManagedPeersRtt,
   replacePeerAudioTrack,
   sendOfferToPeer,
@@ -116,6 +117,7 @@ export class P2PMeshEngine {
       },
       onConnectionStateChange: (nextState) => {
         if (this.destroyed) return;
+        if (nextState === "connected") managed.hasRetriedIce = false;
         if (nextState === "failed" && !managed.hasRetriedIce && this.shouldInitiateOffer(member.userId)) {
           managed.hasRetriedIce = true;
           void this.dispatchOffer(managed, true);
@@ -146,7 +148,7 @@ export class P2PMeshEngine {
   }
 
   async handleSignal(signal: VoiceSignalPayload): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || signal.fromUserId === this.localUserId) return;
     if (signal.type === "ice-candidate") {
       const peer = this.peers.get(signal.fromUserId);
       if (!peer || !peer.hasRemoteDescription) {
@@ -160,31 +162,29 @@ export class P2PMeshEngine {
     }
     if (signal.type === "offer") {
       if (this.shouldInitiateOffer(signal.fromUserId)) return;
-      const peer =
-        this.peers.get(signal.fromUserId) ??
-        this.registerPeer({
-          userId: signal.fromUserId,
-          username: "Participant",
-          avatarUrl: null,
-          channelId: this.channelId,
-          isMuted: false,
-          isDeafened: false,
-          joinedAt: new Date().toISOString(),
-        });
-      await handleIncomingOffer({
-        peer,
-        sdp: signal.sdp,
+      const existing = this.peers.get(signal.fromUserId);
+      if (existing && isManagedPeerDead(existing)) this.removePeer(signal.fromUserId);
+      const member = existing?.member ?? {
+        userId: signal.fromUserId,
+        username: "Participant",
+        avatarUrl: null,
         channelId: this.channelId,
-        localUserId: this.localUserId,
-        sendSignal: this.callbacks.sendSignal,
-      });
-      this.updateStatsPolling();
-      this.callbacks.onPeersUpdated();
+        isMuted: false,
+        isDeafened: false,
+        joinedAt: new Date().toISOString(),
+      };
+      const peer = this.peers.get(signal.fromUserId) ?? this.registerPeer(member);
+      try {
+        await handleIncomingOffer({ peer, sdp: signal.sdp, channelId: this.channelId, localUserId: this.localUserId, sendSignal: this.callbacks.sendSignal });
+      } catch {
+        if (!this.destroyed) peer.connectionState = "failed";
+      }
+      if (!this.destroyed) { this.updateStatsPolling(); this.callbacks.onPeersUpdated(); }
       return;
     }
     if (signal.type === "answer" && this.shouldInitiateOffer(signal.fromUserId)) {
       const peer = this.peers.get(signal.fromUserId);
-      if (peer) await handleIncomingAnswer(peer, signal.sdp);
+      if (peer) await handleIncomingAnswer(peer, signal.sdp).catch(() => undefined);
     }
   }
 

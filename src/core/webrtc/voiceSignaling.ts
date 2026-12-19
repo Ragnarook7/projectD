@@ -68,6 +68,7 @@ export class VoiceSignalingChannel {
   private readonly client: AppSupabaseClient;
   private channel: RealtimeChannel | null = null;
   private readyPromise: Promise<void>;
+  private rejectReady: ((error: Error) => void) | null = null;
   private destroyed = false;
 
   constructor(
@@ -103,16 +104,28 @@ export class VoiceSignalingChannel {
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       let settled = false;
+      this.rejectReady = (error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        this.rejectReady = null;
+        reject(error);
+      };
       channel.subscribe((status) => {
         if (settled || this.destroyed) {
           return;
         }
         if (status === "SUBSCRIBED") {
           settled = true;
+          this.rejectReady = null;
           resolve();
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          settled = true;
-          reject(new Error("Impossible de rejoindre le canal de signalisation WebRTC."));
+          this.rejectReady?.(
+            new Error("Impossible de rejoindre le canal de signalisation WebRTC."),
+          );
+        } else if (status === "CLOSED") {
+          this.rejectReady?.(new Error("Canal de signalisation WebRTC fermé."));
         }
       });
     });
@@ -138,6 +151,7 @@ export class VoiceSignalingChannel {
       return;
     }
     this.destroyed = true;
+    this.rejectReady?.(new Error("Canal de signalisation WebRTC annulé."));
     const current = this.channel;
     this.channel = null;
     if (current) {

@@ -101,8 +101,9 @@ export class VoicePresenceService {
         }
         if (status === "SUBSCRIBED") {
           this.isSubscribed = true;
+          const hadWaiters = this.waiters.length > 0;
           this.resolveWaiters();
-          if (this.activePayload) {
+          if (!hadWaiters && this.activePayload) {
             void channel.track(this.activePayload).catch(() => undefined);
           }
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -112,6 +113,7 @@ export class VoicePresenceService {
           );
         } else if (status === "CLOSED") {
           this.isSubscribed = false;
+          this.rejectWaiters(new Error("Canal de présence vocale fermé."));
         }
       });
 
@@ -147,10 +149,11 @@ export class VoicePresenceService {
   async track(member: VoicePresenceMember): Promise<void> {
     this.activePayload = member;
     await this.waitUntilSubscribed();
-    if (!this.channel || this.activePayload !== member) {
+    const latest = this.activePayload;
+    if (!this.channel || !latest) {
       return;
     }
-    const status = await this.channel.track(member);
+    const status = await this.channel.track(latest);
     if (status !== "ok") {
       throw new Error("Impossible d'annoncer la présence dans le salon vocal.");
     }

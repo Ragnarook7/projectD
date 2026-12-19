@@ -1,32 +1,15 @@
 import type { AppSupabaseClient } from "../supabase/client";
-import {
-  RemoteAudioSinkManager,
-  loadSavedAudioDevices,
-  saveInputDeviceId,
-  saveOutputDeviceId,
-} from "./audioDevices";
+import { RemoteAudioSinkManager, loadSavedAudioDevices, saveInputDeviceId, saveOutputDeviceId } from "./audioDevices";
 import {
   MAX_P2P_PARTICIPANTS,
   type VoiceConnectionPhase,
+  type VoiceMachineCallbacks,
   type VoicePresenceMember,
   type VoiceSessionSnapshot,
 } from "./types";
 import { VoiceActivityMonitor } from "./vadMonitor";
 import { VoicePresenceService } from "./voicePresence";
-import {
-  acquireAndStartVoiceSession,
-  disposeVoiceResources,
-  setMediaStreamAudioEnabled,
-  swapActiveInputDevice,
-  teardownVoiceSession,
-  type VoiceActiveResources,
-} from "./voiceSessionResources";
-
-export interface VoiceMachineCallbacks {
-  onSnapshotChange: (snapshot: VoiceSessionSnapshot) => void;
-  onPresenceByChannelChange: (byChannel: Map<string, VoicePresenceMember[]>) => void;
-  onSpeakingChange: (speakingUserIds: ReadonlySet<string>) => void;
-}
+import { acquireAndStartVoiceSession, disposeVoiceResources, setMediaStreamAudioEnabled, swapActiveInputDevice, teardownVoiceSession, type VoiceActiveResources } from "./voiceSessionResources";
 
 export class VoiceStateMachine {
   private readonly client: AppSupabaseClient;
@@ -37,11 +20,7 @@ export class VoiceStateMachine {
   private readonly presenceService: VoicePresenceService;
   private readonly remoteSinks = new RemoteAudioSinkManager();
   private readonly vadMonitor: VoiceActivityMonitor;
-  private readonly resources: VoiceActiveResources = {
-    localStream: null,
-    signaling: null,
-    meshEngine: null,
-  };
+  private readonly resources: VoiceActiveResources = { localStream: null, signaling: null, meshEngine: null };
 
   private phase: VoiceConnectionPhase = "disconnected";
   private channelId: string | null = null;
@@ -54,13 +33,7 @@ export class VoiceStateMachine {
   private presenceByChannel = new Map<string, VoicePresenceMember[]>();
   private generation = 0;
 
-  constructor(params: {
-    client: AppSupabaseClient;
-    userId: string;
-    username: string;
-    avatarUrl: string | null;
-    callbacks: VoiceMachineCallbacks;
-  }) {
+  constructor(params: { client: AppSupabaseClient; userId: string; username: string; avatarUrl: string | null; callbacks: VoiceMachineCallbacks }) {
     this.client = params.client;
     this.localUserId = params.userId;
     this.localUsername = params.username;
@@ -120,8 +93,9 @@ export class VoiceStateMachine {
       return;
     }
 
-    await teardownVoiceSession(this.resources, this.remoteSinks, this.vadMonitor, this.presenceService);
     const myGen = ++this.generation;
+    await teardownVoiceSession(this.resources, this.remoteSinks, this.vadMonitor, this.presenceService);
+    if (myGen !== this.generation) return;
     this.phase = "acquiring_media";
     this.channelId = channelId;
     this.channelName = channelName;
@@ -177,8 +151,9 @@ export class VoiceStateMachine {
   }
 
   async disconnect(): Promise<void> {
-    this.generation += 1;
+    const myGen = ++this.generation;
     await teardownVoiceSession(this.resources, this.remoteSinks, this.vadMonitor, this.presenceService);
+    if (myGen !== this.generation) return;
     this.phase = "disconnected";
     this.channelId = null;
     this.channelName = null;
@@ -214,20 +189,24 @@ export class VoiceStateMachine {
   }
 
   async setInputDevice(deviceId: string): Promise<void> {
+    const previous = this.selectedInputDeviceId;
     const normalized = deviceId || "default";
     this.selectedInputDeviceId = normalized;
     saveInputDeviceId(normalized);
     this.emitSnapshot();
-    if (!this.resources.localStream || this.phase !== "connected") return;
+    const canSwap = this.phase === "connecting" || this.phase === "connected";
+    if (!this.resources.localStream || !canSwap) return;
     const myGen = this.generation;
-    await swapActiveInputDevice({
-      deviceId: normalized,
-      localUserId: this.localUserId,
-      isMuted: this.effectiveMuted(),
-      resources: this.resources,
-      vadMonitor: this.vadMonitor,
-      isStillValid: () => myGen === this.generation && this.phase === "connected",
-    });
+    try {
+      await swapActiveInputDevice({
+        deviceId: normalized, localUserId: this.localUserId, isMuted: this.effectiveMuted(),
+        resources: this.resources, vadMonitor: this.vadMonitor,
+        isStillValid: () => myGen === this.generation && (this.phase === "connecting" || this.phase === "connected"),
+      });
+    } catch (error) {
+      if (myGen === this.generation) { this.selectedInputDeviceId = previous; saveInputDeviceId(previous); this.emitSnapshot(); }
+      throw error;
+    }
   }
 
   async setOutputDevice(deviceId: string): Promise<void> {
