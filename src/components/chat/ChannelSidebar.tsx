@@ -23,6 +23,7 @@ interface ChannelSidebarProps {
   onDeleteChannel: (channel: Channel) => Promise<void>;
   onOpenSettings: () => void;
   onSignOut: () => Promise<void>;
+  onToggleScreenShare: () => Promise<void>;
 }
 
 export function ChannelSidebar({
@@ -40,6 +41,7 @@ export function ChannelSidebar({
   onDeleteChannel,
   onOpenSettings,
   onSignOut,
+  onToggleScreenShare,
 }: ChannelSidebarProps) {
   const [isCreating, setIsCreating] = useState(false);
   const [newChannelName, setNewChannelName] = useState("");
@@ -218,6 +220,7 @@ export function ChannelSidebar({
         sinkIdSupported={voice.sinkIdSupported}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
+        onToggleScreenShare={onToggleScreenShare}
         onDisconnect={voice.disconnectVoice}
         onSelectInputDevice={voice.selectInputDevice}
         onSelectOutputDevice={voice.selectOutputDevice}

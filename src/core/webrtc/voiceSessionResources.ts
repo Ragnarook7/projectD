@@ -5,23 +5,21 @@ import {
   type RemoteAudioSinkManager,
 } from "./audioDevices";
 import { P2PMeshEngine } from "./p2pMeshEngine";
+import { detachAndStopScreenStream, stopTracks } from "./screenCapture";
 import type { VoiceActivityMonitor } from "./vadMonitor";
 import type { VoicePresenceService } from "./voicePresence";
 import { VoiceSignalingChannel } from "./voiceSignaling";
 
 export interface VoiceActiveResources {
   localStream: MediaStream | null;
+  screenStream: MediaStream | null;
+  screenEndedHandler: (() => void) | null;
   signaling: VoiceSignalingChannel | null;
   meshEngine: P2PMeshEngine | null;
 }
 
 export function stopMediaStreamTracks(stream: MediaStream | null): void {
-  if (!stream) {
-    return;
-  }
-  for (const track of stream.getTracks()) {
-    track.stop();
-  }
+  stopTracks(stream);
 }
 
 export function setMediaStreamAudioEnabled(
@@ -55,6 +53,11 @@ export function disposeVoiceResources(
     stopMediaStreamTracks(resources.localStream);
     resources.localStream = null;
   }
+  if (resources.screenStream) {
+    detachAndStopScreenStream(resources.screenStream, resources.screenEndedHandler);
+    resources.screenStream = null;
+    resources.screenEndedHandler = null;
+  }
 }
 
 export async function teardownVoiceSession(
@@ -83,6 +86,7 @@ export async function startVoiceSignalingAndMesh(params: {
   presenceService: VoicePresenceService;
   isCurrentGeneration: () => boolean;
   onPeersUpdated: () => void;
+  onRemoteScreenStreamsUpdated: () => void;
 }): Promise<void> {
   const { resources } = params;
   const signaling = new VoiceSignalingChannel(
@@ -112,6 +116,11 @@ export async function startVoiceSignalingAndMesh(params: {
           params.onPeersUpdated();
         }
       },
+      onRemoteScreenStreamsUpdated: () => {
+        if (params.isCurrentGeneration()) {
+          params.onRemoteScreenStreamsUpdated();
+        }
+      },
     },
   });
 
@@ -127,6 +136,7 @@ export async function startVoiceSignalingAndMesh(params: {
     channelId: params.channelId,
     isMuted: params.isMuted,
     isDeafened: params.isDeafened,
+    isScreenSharing: false,
     joinedAt: new Date().toISOString(),
   });
 }
@@ -148,6 +158,7 @@ export async function acquireAndStartVoiceSession(params: {
   isCurrentGeneration: () => boolean;
   onAcquiringDone: () => void;
   onPeersUpdated: () => void;
+  onRemoteScreenStreamsUpdated: () => void;
 }): Promise<{ ok: true } | { ok: false; cancelled: boolean; errorMessage: string }> {
   let stream: MediaStream;
   try {

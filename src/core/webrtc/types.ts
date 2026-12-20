@@ -29,6 +29,7 @@ export interface VoicePresenceMember {
   channelId: string;
   isMuted: boolean;
   isDeafened: boolean;
+  isScreenSharing: boolean;
   joinedAt: string;
 }
 
@@ -40,6 +41,17 @@ export interface VoicePeerState {
   rttMs: number | null;
   isMuted: boolean;
   isDeafened: boolean;
+  isScreenSharing: boolean;
+}
+
+export interface ScreenShareStream {
+  id: string;
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  stream: MediaStream;
+  isLocal: boolean;
+  hasAudio: boolean;
 }
 
 export interface VoiceSessionSnapshot {
@@ -49,6 +61,8 @@ export interface VoiceSessionSnapshot {
   topology: "p2p" | "sfu";
   isMuted: boolean;
   isDeafened: boolean;
+  isScreenSharing: boolean;
+  isStartingScreenShare: boolean;
   latencyMs: number | null;
   errorMessage: string | null;
   peers: VoicePeerState[];
@@ -95,4 +109,5 @@ export interface VoiceMachineCallbacks {
   onSnapshotChange: (snapshot: VoiceSessionSnapshot) => void;
   onPresenceByChannelChange: (byChannel: Map<string, VoicePresenceMember[]>) => void;
   onSpeakingChange: (speakingUserIds: ReadonlySet<string>) => void;
+  onScreenStreamsChange: (streams: ScreenShareStream[]) => void;
 }

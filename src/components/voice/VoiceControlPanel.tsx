@@ -13,6 +13,7 @@ interface VoiceControlPanelProps {
   sinkIdSupported: boolean;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  onToggleScreenShare: () => Promise<void>;
   onDisconnect: () => Promise<void>;
   onSelectInputDevice: (deviceId: string) => Promise<void>;
   onSelectOutputDevice: (deviceId: string) => Promise<void>;
@@ -62,6 +63,7 @@ export function VoiceControlPanel({
   sinkIdSupported,
   onToggleMute,
   onToggleDeafen,
+  onToggleScreenShare,
   onDisconnect,
   onSelectInputDevice,
   onSelectOutputDevice,
@@ -150,27 +152,43 @@ export function VoiceControlPanel({
       </p>
 
       {snapshot.errorMessage !== null && (
-        <div className="mt-1.5 flex items-center justify-between gap-1.5 rounded-lg border border-rose-500/35 bg-rose-950/40 px-2 py-1 text-[11px] text-rose-200">
-          <span className="truncate">{snapshot.errorMessage}</span>
+        <div className="mt-1.5 flex items-start justify-between gap-1.5 rounded-lg border border-rose-500/35 bg-rose-950/40 px-2 py-1 text-[11px] text-rose-200">
+          <span className="min-w-0 break-words">{snapshot.errorMessage}</span>
           {onClearError && (
-            <button
-              type="button"
-              onClick={onClearError}
-              className="shrink-0 cursor-pointer text-rose-300 hover:text-white"
-            >
+            <button type="button" onClick={onClearError} className="shrink-0 cursor-pointer text-rose-300 hover:text-white">
               ✕
             </button>
           )}
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-1.5">
+      <button
+        type="button"
+        disabled={snapshot.phase !== "connected" || snapshot.isStartingScreenShare}
+        onClick={() => void onToggleScreenShare()}
+        className={`mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+          snapshot.isScreenSharing
+            ? "border-rose-500/60 bg-rose-950/60 text-rose-200 hover:bg-rose-900/70"
+            : "border-indigo-500/40 bg-indigo-950/40 text-indigo-200 hover:bg-indigo-900/50 hover:text-white"
+        }`}
+      >
+        <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 shrink-0">
+          <path d="M2 4.25A2.25 2.25 0 014.25 2h11.5A2.25 2.25 0 0118 4.25v8.5A2.25 2.25 0 0115.75 15h-3.105a3.501 3.501 0 001.1 1.677A.75.75 0 0113.26 18H6.74a.75.75 0 01-.484-1.323A3.501 3.501 0 007.355 15H4.25A2.25 2.25 0 012 12.75v-8.5z" />
+        </svg>
+        <span>
+          {snapshot.isStartingScreenShare
+            ? "Ouverture du sélecteur..."
+            : snapshot.isScreenSharing
+              ? "Arrêter le partage"
+              : "Partager l'écran"}
+        </span>
+      </button>
+
+      <div className="mt-1.5 flex items-center gap-1.5">
         <button
           type="button"
           onClick={onToggleMute}
-          title={
-            snapshot.isMuted ? "Activer le microphone" : "Couper le microphone"
-          }
+          title={snapshot.isMuted ? "Activer le microphone" : "Couper le microphone"}
           aria-label={snapshot.isMuted ? "Activer le micro" : "Couper le micro"}
           className={`flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
             snapshot.isMuted
@@ -207,11 +225,7 @@ export function VoiceControlPanel({
           onClick={() => setIsDeviceMenuOpen((prev) => !prev)}
           title="Périphériques audio"
           aria-label="Périphériques audio"
-          className={`cursor-pointer rounded-lg border p-1.5 transition ${
-            isDeviceMenuOpen
-              ? "border-indigo-500/60 bg-indigo-950/60 text-indigo-200"
-              : "border-zinc-700/80 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-          }`}
+          className={`cursor-pointer rounded-lg border p-1.5 transition ${isDeviceMenuOpen ? "border-indigo-500/60 bg-indigo-950/60 text-indigo-200" : "border-zinc-700/80 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"}`}
         >
           <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
             <path d="M10 3.75a2 2 0 10-4 0 2 2 0 004 0zM17.25 4.5a.75.75 0 000-1.5h-5.5a.75.75 0 000 1.5h5.5zM5 3.75a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5a.75.75 0 01.75.75zM4.25 17a.75.75 0 000-1.5h-1.5a.75.75 0 000 1.5h1.5zM17.25 17a.75.75 0 000-1.5h-5.5a.75.75 0 000 1.5h5.5zM9 10a.75.75 0 01-.75.75h-5.5a.75.75 0 010-1.5h5.5A.75.75 0 019 10zM17.25 10.75a.75.75 0 000-1.5h-1.5a.75.75 0 000 1.5h1.5zM14 10a2 2 0 10-4 0 2 2 0 004 0zM10 16.25a2 2 0 10-4 0 2 2 0 004 0z" />
@@ -226,11 +240,7 @@ export function VoiceControlPanel({
           className="cursor-pointer rounded-lg border border-rose-500/40 bg-rose-950/50 p-1.5 text-rose-300 transition hover:bg-rose-600 hover:text-white"
         >
           <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
-            <path
-              fillRule="evenodd"
-              d="M3.28 2.22a.75.75 0 00-1.06 1.06l14.5 14.5a.75.75 0 101.06-1.06L14.5 13.44V13a1 1 0 00-1-1h-2.19l-.72-.72H13a2.5 2.5 0 012.5 2.5v1.69l-3.06-3.06-.06-.06-4.94-4.94L3.28 2.22zM10 4.5a7.96 7.96 0 00-3.36.74l1.18 1.18A6.5 6.5 0 0116.5 10c0 .7-.11 1.38-.31 2.02l1.2 1.2A7.96 7.96 0 0018 10a8 8 0 00-8-5.5zM3.5 10c0-.96.21-1.88.58-2.7l-1.15-1.15A7.97 7.97 0 002 10c0 1.98.72 3.8 1.91 5.2a.75.75 0 001.13-.98A6.47 6.47 0 013.5 10z"
-              clipRule="evenodd"
-            />
+            <path fillRule="evenodd" d="M3.28 2.22a.75.75 0 00-1.06 1.06l14.5 14.5a.75.75 0 101.06-1.06L14.5 13.44V13a1 1 0 00-1-1h-2.19l-.72-.72H13a2.5 2.5 0 012.5 2.5v1.69l-3.06-3.06-.06-.06-4.94-4.94L3.28 2.22zM10 4.5a7.96 7.96 0 00-3.36.74l1.18 1.18A6.5 6.5 0 0116.5 10c0 .7-.11 1.38-.31 2.02l1.2 1.2A7.96 7.96 0 0018 10a8 8 0 00-8-5.5zM3.5 10c0-.96.21-1.88.58-2.7l-1.15-1.15A7.97 7.97 0 002 10c0 1.98.72 3.8 1.91 5.2a.75.75 0 001.13-.98A6.47 6.47 0 013.5 10z" clipRule="evenodd" />
           </svg>
         </button>
       </div>

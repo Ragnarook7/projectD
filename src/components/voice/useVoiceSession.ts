@@ -9,6 +9,7 @@ import {
   loadSavedAudioDevices,
 } from "../../core/webrtc/audioDevices";
 import type {
+  ScreenShareStream,
   VoiceAudioDevice,
   VoicePresenceMember,
   VoiceSessionSnapshot,
@@ -24,6 +25,8 @@ function buildInitialSnapshot(): VoiceSessionSnapshot {
     topology: "p2p",
     isMuted: false,
     isDeafened: false,
+    isScreenSharing: false,
+    isStartingScreenShare: false,
     latencyMs: null,
     errorMessage: null,
     peers: [],
@@ -41,6 +44,7 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
   const [speakingUserIds, setSpeakingUserIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [screenStreams, setScreenStreams] = useState<ScreenShareStream[]>([]);
   const [inputDevices, setInputDevices] = useState<VoiceAudioDevice[]>([]);
   const [outputDevices, setOutputDevices] = useState<VoiceAudioDevice[]>([]);
   const sinkIdSupported = isSinkIdSupported();
@@ -73,6 +77,9 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
         },
         onSpeakingChange: (nextSpeaking) => {
           setSpeakingUserIds(new Set(nextSpeaking));
+        },
+        onScreenStreamsChange: (nextStreams) => {
+          setScreenStreams(nextStreams);
         },
       },
     });
@@ -144,6 +151,10 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
     machineRef.current?.toggleDeafen();
   }, []);
 
+  const toggleScreenShare = useCallback(async () => {
+    await machineRef.current?.toggleScreenShare();
+  }, []);
+
   const selectInputDevice = useCallback(async (deviceId: string) => {
     await machineRef.current?.setInputDevice(deviceId);
   }, []);
@@ -169,6 +180,7 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
     snapshot,
     presenceByChannel,
     speakingUserIds,
+    screenStreams,
     inputDevices,
     outputDevices,
     sinkIdSupported,
@@ -177,6 +189,7 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
     disconnectVoice,
     toggleMute,
     toggleDeafen,
+    toggleScreenShare,
     selectInputDevice,
     selectOutputDevice,
     handleVoiceChannelDeleted,

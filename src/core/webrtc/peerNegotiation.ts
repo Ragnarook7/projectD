@@ -1,25 +1,38 @@
+import {
+  clearRemoteScreenEntries,
+  routeIncomingRemoteTrack,
+  type PeerRemoteMediaContext,
+  type RemoteScreenEntry,
+} from "./peerRemoteMedia";
+import {
+  attachLocalScreenTracks,
+  type PeerLocalScreenContext,
+} from "./peerScreenShare";
 import { prioritizeOpus48kHz } from "./sdpOpus";
 import {
   VOICE_ICE_SERVERS,
   type PeerConnectionStatus,
-  type VoicePeerState,
   type VoicePresenceMember,
   type VoiceSignalPayload,
 } from "./types";
 
-export interface ManagedPeer {
-  member: VoicePresenceMember;
-  pc: RTCPeerConnection;
+export interface ManagedPeer extends PeerLocalScreenContext, PeerRemoteMediaContext {
   hasRemoteDescription: boolean;
   pendingIceCandidates: RTCIceCandidateInit[];
   connectionState: PeerConnectionStatus;
   rttMs: number | null;
   hasRetriedIce: boolean;
+  makingOffer: boolean;
+  pendingNegotiation: boolean;
+  ignoreOffer: boolean;
+  micSender: RTCRtpSender | null;
 }
 
-export function mapPeerConnectionState(
-  state: RTCPeerConnectionState,
-): PeerConnectionStatus {
+export function isPeerClosed(pc: RTCPeerConnection): boolean {
+  return pc.signalingState === "closed";
+}
+
+export function mapPeerConnectionState(state: RTCPeerConnectionState): PeerConnectionStatus {
   switch (state) {
     case "new":
     case "connecting":
@@ -36,37 +49,50 @@ export function mapPeerConnectionState(
 export function createManagedPeer(params: {
   member: VoicePresenceMember;
   localStream: MediaStream;
+  screenStream: MediaStream | null;
   queuedIce: RTCIceCandidateInit[];
   onIceCandidate: (candidate: RTCIceCandidateInit) => void;
-  onRemoteStream: (stream: MediaStream) => void;
+  onRemoteMicStream: (stream: MediaStream) => void;
+  onRemoteScreenChanged: () => void;
   onConnectionStateChange: (state: PeerConnectionStatus) => void;
 }): ManagedPeer {
   const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
   const managed: ManagedPeer = {
     member: params.member,
     pc,
+    micStreamId: null,
+    micSender: null,
+    screenSenders: [],
+    remoteScreenStreams: new Map<string, RemoteScreenEntry>(),
     hasRemoteDescription: false,
     pendingIceCandidates: params.queuedIce,
     connectionState: "new",
     rttMs: null,
     hasRetriedIce: false,
+    makingOffer: false,
+    pendingNegotiation: false,
+    ignoreOffer: false,
   };
 
   for (const track of params.localStream.getAudioTracks()) {
-    pc.addTrack(track, params.localStream);
+    const sender = pc.addTrack(track, params.localStream);
+    if (!managed.micSender) managed.micSender = sender;
+  }
+  if (params.screenStream) {
+    attachLocalScreenTracks(managed, params.screenStream);
   }
 
   pc.onicecandidate = (event) => {
-    if (event.candidate) {
-      params.onIceCandidate(event.candidate.toJSON());
-    }
+    if (event.candidate) params.onIceCandidate(event.candidate.toJSON());
   };
-
   pc.ontrack = (event) => {
-    const stream = event.streams[0] ?? new MediaStream([event.track]);
-    params.onRemoteStream(stream);
+    routeIncomingRemoteTrack({
+      peer: managed,
+      event,
+      onRemoteMicStream: params.onRemoteMicStream,
+      onRemoteScreenChanged: params.onRemoteScreenChanged,
+    });
   };
-
   pc.onconnectionstatechange = () => {
     const nextState = mapPeerConnectionState(pc.connectionState);
     managed.connectionState = nextState;
@@ -89,49 +115,58 @@ export async function sendOfferToPeer(params: {
   localUserId: string;
   iceRestart: boolean;
   sendSignal: (signal: VoiceSignalPayload) => Promise<void>;
-}): Promise<void> {
+}): Promise<boolean> {
   const { peer, channelId, localUserId, iceRestart, sendSignal } = params;
-  if (peer.pc.signalingState === "closed") {
-    return;
+  if (isPeerClosed(peer.pc) || peer.makingOffer || peer.pc.signalingState !== "stable") {
+    return false;
   }
-  const offer = await peer.pc.createOffer({ iceRestart });
-  const tunedSdp = prioritizeOpus48kHz(offer.sdp ?? "");
-  await peer.pc.setLocalDescription({ type: "offer", sdp: tunedSdp });
-  await sendSignal({
-    type: "offer",
-    fromUserId: localUserId,
-    toUserId: peer.member.userId,
-    channelId,
-    sdp: peer.pc.localDescription?.sdp ?? tunedSdp,
-  });
-}
-
-function isPeerClosed(pc: RTCPeerConnection): boolean {
-  return pc.signalingState === "closed";
+  peer.makingOffer = true;
+  try {
+    const offer = await peer.pc.createOffer({ iceRestart });
+    if (isPeerClosed(peer.pc) || peer.pc.signalingState !== "stable") return false;
+    const tunedSdp = prioritizeOpus48kHz(offer.sdp ?? "");
+    await peer.pc.setLocalDescription({ type: "offer", sdp: tunedSdp });
+    await sendSignal({
+      type: "offer",
+      fromUserId: localUserId,
+      toUserId: peer.member.userId,
+      channelId,
+      sdp: peer.pc.localDescription?.sdp ?? tunedSdp,
+    });
+    return true;
+  } finally {
+    peer.makingOffer = false;
+  }
 }
 
 export async function handleIncomingOffer(params: {
   peer: ManagedPeer;
   sdp: string;
+  polite: boolean;
   channelId: string;
   localUserId: string;
   sendSignal: (signal: VoiceSignalPayload) => Promise<void>;
-}): Promise<void> {
-  const { peer, sdp, channelId, localUserId, sendSignal } = params;
-  if (isPeerClosed(peer.pc)) {
-    return;
+}): Promise<"answered" | "ignored"> {
+  const { peer, sdp, polite, channelId, localUserId, sendSignal } = params;
+  if (isPeerClosed(peer.pc)) return "ignored";
+
+  const offerCollision = peer.makingOffer || peer.pc.signalingState !== "stable";
+  peer.ignoreOffer = !polite && offerCollision;
+  if (peer.ignoreOffer) return "ignored";
+
+  if (offerCollision && peer.pc.signalingState === "have-local-offer") {
+    await peer.pc.setLocalDescription({ type: "rollback" });
+    peer.pendingNegotiation = true;
   }
+  if (isPeerClosed(peer.pc)) return "ignored";
+
   await peer.pc.setRemoteDescription({ type: "offer", sdp });
   peer.hasRemoteDescription = true;
   await flushPendingIceCandidates(peer);
-  if (isPeerClosed(peer.pc)) {
-    return;
-  }
+  if (isPeerClosed(peer.pc)) return "ignored";
 
   const answer = await peer.pc.createAnswer();
-  if (isPeerClosed(peer.pc)) {
-    return;
-  }
+  if (isPeerClosed(peer.pc)) return "ignored";
   const tunedSdp = prioritizeOpus48kHz(answer.sdp ?? "");
   await peer.pc.setLocalDescription({ type: "answer", sdp: tunedSdp });
   await sendSignal({
@@ -141,45 +176,30 @@ export async function handleIncomingOffer(params: {
     channelId,
     sdp: peer.pc.localDescription?.sdp ?? tunedSdp,
   });
+  return "answered";
 }
 
-export async function readPeerRoundTripTimeMs(
-  pc: RTCPeerConnection,
-): Promise<number | null> {
-  const stats = await pc.getStats();
-  let rttMs: number | null = null;
-  stats.forEach((report) => {
-    if (report.type !== "candidate-pair") {
-      return;
-    }
-    const pair = report as RTCIceCandidatePairStats;
-    if (
-      pair.state === "succeeded" &&
-      typeof pair.currentRoundTripTime === "number"
-    ) {
-      rttMs = Math.max(1, Math.round(pair.currentRoundTripTime * 1000));
-    }
-  });
-  return rttMs;
+export async function handleIncomingAnswer(peer: ManagedPeer, sdp: string): Promise<boolean> {
+  if (peer.pc.signalingState !== "have-local-offer") return false;
+  await peer.pc.setRemoteDescription({ type: "answer", sdp });
+  peer.hasRemoteDescription = true;
+  peer.ignoreOffer = false;
+  await flushPendingIceCandidates(peer);
+  return true;
 }
 
 export async function replacePeerAudioTrack(
-  pc: RTCPeerConnection,
+  peer: ManagedPeer,
   newTrack: MediaStreamTrack,
 ): Promise<void> {
-  const audioSender =
-    pc.getSenders().find((sender) => sender.track?.kind === "audio") ??
-    pc
-      .getTransceivers()
-      .find((transceiver) => transceiver.receiver.track.kind === "audio")?.sender;
-  if (audioSender) {
-    await audioSender.replaceTrack(newTrack).catch(() => undefined);
+  if (peer.micSender) {
+    await peer.micSender.replaceTrack(newTrack).catch(() => undefined);
   }
 }
 
 export function isManagedPeerDead(peer: ManagedPeer): boolean {
   return (
-    peer.pc.signalingState === "closed" ||
+    isPeerClosed(peer.pc) ||
     peer.pc.connectionState === "failed" ||
     peer.pc.connectionState === "closed"
   );
@@ -189,62 +209,8 @@ export function disposeManagedPeer(peer: ManagedPeer): void {
   peer.pc.onicecandidate = null;
   peer.pc.ontrack = null;
   peer.pc.onconnectionstatechange = null;
+  clearRemoteScreenEntries(peer);
+  peer.screenSenders.length = 0;
+  peer.micSender = null;
   peer.pc.close();
-}
-
-export async function refreshManagedPeersRtt(
-  peers: Iterable<ManagedPeer>,
-): Promise<boolean> {
-  let changed = false;
-  for (const peer of peers) {
-    if (peer.pc.connectionState !== "connected") {
-      continue;
-    }
-    try {
-      const nextRtt = await readPeerRoundTripTimeMs(peer.pc);
-      if (nextRtt !== null && nextRtt !== peer.rttMs) {
-        peer.rttMs = nextRtt;
-        changed = true;
-      }
-    } catch {
-      // Ignore stats failures during teardown
-    }
-  }
-  return changed;
-}
-
-export async function handleIncomingAnswer(
-  peer: ManagedPeer,
-  sdp: string,
-): Promise<void> {
-  if (peer.pc.signalingState !== "have-local-offer") {
-    return;
-  }
-  await peer.pc.setRemoteDescription({ type: "answer", sdp });
-  peer.hasRemoteDescription = true;
-  await flushPendingIceCandidates(peer);
-}
-
-export function buildPeerStates(peers: Iterable<ManagedPeer>): VoicePeerState[] {
-  return Array.from(peers).map((peer) => ({
-    userId: peer.member.userId,
-    username: peer.member.username,
-    avatarUrl: peer.member.avatarUrl,
-    connectionState: peer.connectionState,
-    rttMs: peer.rttMs,
-    isMuted: peer.member.isMuted,
-    isDeafened: peer.member.isDeafened,
-  }));
-}
-
-export function computeAverageLatencyMs(
-  peers: Iterable<ManagedPeer>,
-): number | null {
-  const rtts = Array.from(peers)
-    .map((peer) => peer.rttMs)
-    .filter((rtt): rtt is number => rtt !== null);
-  if (rtts.length === 0) {
-    return null;
-  }
-  return Math.round(rtts.reduce((sum, val) => sum + val, 0) / rtts.length);
 }

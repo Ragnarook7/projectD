@@ -23,6 +23,7 @@ function parsePresenceMember(raw: unknown): VoicePresenceMember | null {
     channelId: obj.channelId,
     isMuted: Boolean(obj.isMuted),
     isDeafened: Boolean(obj.isDeafened),
+    isScreenSharing: Boolean(obj.isScreenSharing),
     joinedAt: obj.joinedAt,
   };
 }
@@ -161,7 +162,10 @@ export class VoicePresenceService {
 
   async updateTracked(
     patch: Partial<
-      Pick<VoicePresenceMember, "username" | "avatarUrl" | "isMuted" | "isDeafened">
+      Pick<
+        VoicePresenceMember,
+        "username" | "avatarUrl" | "isMuted" | "isDeafened" | "isScreenSharing"
+      >
     >,
   ): Promise<void> {
     if (!this.activePayload) {

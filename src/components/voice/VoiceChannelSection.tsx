@@ -209,20 +209,16 @@ export function VoiceChannelSection({
                               textSizeClass="text-[10px]"
                             />
                           </div>
-                          <span
-                            className={`min-w-0 flex-1 truncate text-xs transition-colors ${
-                              isSpeaking ? "font-medium text-emerald-200" : "text-zinc-300"
-                            }`}
-                          >
+                          <span className={`min-w-0 flex-1 truncate text-xs transition-colors ${isSpeaking ? "font-medium text-emerald-200" : "text-zinc-300"}`}>
                             {member.username}
                           </span>
+                          {member.isScreenSharing && (
+                            <span title="Partage d'écran en direct" className="shrink-0 rounded bg-rose-600 px-1 py-0.5 text-[9px] leading-none font-bold tracking-wide text-white uppercase">
+                              EN DIRECT
+                            </span>
+                          )}
                           {(member.isMuted || member.isDeafened) && (
-                            <span
-                              title={
-                                member.isDeafened ? "Casque coupé" : "Micro coupé"
-                              }
-                              className="shrink-0 text-[10px] font-medium text-rose-400"
-                            >
+                            <span title={member.isDeafened ? "Casque coupé" : "Micro coupé"} className="shrink-0 text-[10px] font-medium text-rose-400">
                               {member.isDeafened ? "🔇" : "🎙✕"}
                             </span>
                           )}

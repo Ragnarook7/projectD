@@ -1,28 +1,15 @@
 import type { RemoteAudioSinkManager } from "./audioDevices";
-import {
-  buildPeerStates,
-  computeAverageLatencyMs,
-  createManagedPeer,
-  disposeManagedPeer,
-  handleIncomingAnswer,
-  handleIncomingOffer,
-  isManagedPeerDead,
-  refreshManagedPeersRtt,
-  replacePeerAudioTrack,
-  sendOfferToPeer,
-  type ManagedPeer,
-} from "./peerNegotiation";
-import {
-  MAX_P2P_PARTICIPANTS,
-  type VoicePeerState,
-  type VoicePresenceMember,
-  type VoiceSignalPayload,
-} from "./types";
+import { createManagedPeer, disposeManagedPeer, handleIncomingAnswer, handleIncomingOffer, isManagedPeerDead, isPeerClosed, replacePeerAudioTrack, sendOfferToPeer, type ManagedPeer } from "./peerNegotiation";
+import { buildRemoteScreenShares, pruneInactiveRemoteScreenStreams } from "./peerRemoteMedia";
+import { applyBitrateToScreenSenders, attachLocalScreenTracks, detachLocalScreenTracks, hasUnnegotiatedLocalScreenTracks } from "./peerScreenShare";
+import { buildPeerStates, computeAverageLatencyMs, refreshManagedPeersRtt } from "./peerStats";
+import { MAX_P2P_PARTICIPANTS, type ScreenShareStream, type VoicePeerState, type VoicePresenceMember, type VoiceSignalPayload } from "./types";
 import type { VoiceActivityMonitor } from "./vadMonitor";
 
 export interface P2PMeshCallbacks {
   sendSignal: (signal: VoiceSignalPayload) => Promise<void>;
   onPeersUpdated: () => void;
+  onRemoteScreenStreamsUpdated: () => void;
 }
 
 export class P2PMeshEngine {
@@ -32,6 +19,7 @@ export class P2PMeshEngine {
   private readonly vadMonitor: VoiceActivityMonitor;
   private readonly callbacks: P2PMeshCallbacks;
   private localStream: MediaStream;
+  private screenStream: MediaStream | null = null;
   private outputDeviceId: string;
   private deafened: boolean;
   private readonly peers = new Map<string, ManagedPeer>();
@@ -40,14 +28,9 @@ export class P2PMeshEngine {
   private destroyed = false;
 
   constructor(params: {
-    channelId: string;
-    localUserId: string;
-    localStream: MediaStream;
-    outputDeviceId: string;
-    deafened: boolean;
-    remoteSinks: RemoteAudioSinkManager;
-    vadMonitor: VoiceActivityMonitor;
-    callbacks: P2PMeshCallbacks;
+    channelId: string; localUserId: string; localStream: MediaStream;
+    outputDeviceId: string; deafened: boolean; remoteSinks: RemoteAudioSinkManager;
+    vadMonitor: VoiceActivityMonitor; callbacks: P2PMeshCallbacks;
   }) {
     this.channelId = params.channelId;
     this.localUserId = params.localUserId;
@@ -69,22 +52,24 @@ export class P2PMeshEngine {
       .filter((member) => member.userId !== this.localUserId)
       .slice(0, MAX_P2P_PARTICIPANTS - 1);
     const activeIds = new Set(remoteMembers.map((member) => member.userId));
+    let removedAny = false;
 
     for (const existingUserId of Array.from(this.peers.keys())) {
-      if (!activeIds.has(existingUserId)) this.removePeer(existingUserId);
+      if (!activeIds.has(existingUserId)) { this.removePeer(existingUserId); removedAny = true; }
     }
     for (const member of remoteMembers) {
       const existing = this.peers.get(member.userId);
       if (existing) {
+        const profileChanged = existing.member.username !== member.username || existing.member.avatarUrl !== member.avatarUrl;
         existing.member = member;
+        if (profileChanged && existing.remoteScreenStreams.size > 0) this.callbacks.onRemoteScreenStreamsUpdated();
         continue;
       }
       const managed = this.registerPeer(member);
-      if (this.shouldInitiateOffer(member.userId)) {
-        void this.dispatchOffer(managed, false);
-      }
+      if (this.shouldInitiateOffer(member.userId)) void this.dispatchOffer(managed, false);
     }
     this.updateStatsPolling();
+    if (removedAny) this.callbacks.onRemoteScreenStreamsUpdated();
     this.callbacks.onPeersUpdated();
   }
 
@@ -92,29 +77,17 @@ export class P2PMeshEngine {
     const queuedIce = this.earlyIceQueues.get(member.userId) ?? [];
     this.earlyIceQueues.delete(member.userId);
     const managed = createManagedPeer({
-      member,
-      localStream: this.localStream,
-      queuedIce,
+      member, localStream: this.localStream, screenStream: this.screenStream, queuedIce,
       onIceCandidate: (candidate) => {
         if (this.destroyed) return;
-        void this.callbacks.sendSignal({
-          type: "ice-candidate",
-          fromUserId: this.localUserId,
-          toUserId: member.userId,
-          channelId: this.channelId,
-          candidate,
-        });
+        void this.callbacks.sendSignal({ type: "ice-candidate", fromUserId: this.localUserId, toUserId: member.userId, channelId: this.channelId, candidate });
       },
-      onRemoteStream: (stream) => {
+      onRemoteMicStream: (stream) => {
         if (this.destroyed) return;
-        void this.remoteSinks.attachStream(
-          member.userId,
-          stream,
-          this.outputDeviceId,
-          this.deafened,
-        );
+        void this.remoteSinks.attachStream(member.userId, stream, this.outputDeviceId, this.deafened);
         this.vadMonitor.addRemoteStream(member.userId, stream);
       },
+      onRemoteScreenChanged: () => { if (!this.destroyed) this.callbacks.onRemoteScreenStreamsUpdated(); },
       onConnectionStateChange: (nextState) => {
         if (this.destroyed) return;
         if (nextState === "connected") managed.hasRetriedIce = false;
@@ -131,19 +104,25 @@ export class P2PMeshEngine {
 
   private async dispatchOffer(peer: ManagedPeer, iceRestart: boolean): Promise<void> {
     if (this.destroyed) return;
+    if (peer.makingOffer || peer.pc.signalingState !== "stable") { peer.pendingNegotiation = true; return; }
     try {
-      await sendOfferToPeer({
-        peer,
-        channelId: this.channelId,
-        localUserId: this.localUserId,
-        iceRestart,
-        sendSignal: this.callbacks.sendSignal,
+      const sent = await sendOfferToPeer({
+        peer, channelId: this.channelId, localUserId: this.localUserId,
+        iceRestart, sendSignal: this.callbacks.sendSignal,
       });
+      if (!sent && !this.destroyed && !isPeerClosed(peer.pc)) peer.pendingNegotiation = true;
     } catch {
-      if (!this.destroyed) {
-        peer.connectionState = "failed";
-        this.callbacks.onPeersUpdated();
-      }
+      if (!this.destroyed) { peer.connectionState = "failed"; this.callbacks.onPeersUpdated(); }
+    }
+  }
+
+  private afterNegotiationSettled(peer: ManagedPeer): void {
+    if (this.destroyed) return;
+    applyBitrateToScreenSenders(peer);
+    if (pruneInactiveRemoteScreenStreams(peer)) this.callbacks.onRemoteScreenStreamsUpdated();
+    if (!peer.makingOffer && peer.pc.signalingState === "stable" && (peer.pendingNegotiation || hasUnnegotiatedLocalScreenTracks(peer, this.screenStream))) {
+      peer.pendingNegotiation = false;
+      void this.dispatchOffer(peer, false);
     }
   }
 
@@ -151,6 +130,7 @@ export class P2PMeshEngine {
     if (this.destroyed || signal.fromUserId === this.localUserId) return;
     if (signal.type === "ice-candidate") {
       const peer = this.peers.get(signal.fromUserId);
+      if (peer?.ignoreOffer) return;
       if (!peer || !peer.hasRemoteDescription) {
         const queue = peer ? peer.pendingIceCandidates : (this.earlyIceQueues.get(signal.fromUserId) ?? []);
         queue.push(signal.candidate);
@@ -161,30 +141,42 @@ export class P2PMeshEngine {
       return;
     }
     if (signal.type === "offer") {
-      if (this.shouldInitiateOffer(signal.fromUserId)) return;
       const existing = this.peers.get(signal.fromUserId);
       if (existing && isManagedPeerDead(existing)) this.removePeer(signal.fromUserId);
       const member = existing?.member ?? {
-        userId: signal.fromUserId,
-        username: "Participant",
-        avatarUrl: null,
-        channelId: this.channelId,
-        isMuted: false,
-        isDeafened: false,
-        joinedAt: new Date().toISOString(),
+        userId: signal.fromUserId, username: "Participant", avatarUrl: null,
+        channelId: this.channelId, isMuted: false, isDeafened: false,
+        isScreenSharing: false, joinedAt: new Date().toISOString(),
       };
       const peer = this.peers.get(signal.fromUserId) ?? this.registerPeer(member);
+      const polite = !this.shouldInitiateOffer(signal.fromUserId);
       try {
-        await handleIncomingOffer({ peer, sdp: signal.sdp, channelId: this.channelId, localUserId: this.localUserId, sendSignal: this.callbacks.sendSignal });
+        const result = await handleIncomingOffer({
+          peer, sdp: signal.sdp, polite, channelId: this.channelId,
+          localUserId: this.localUserId, sendSignal: this.callbacks.sendSignal,
+        });
+        if (result === "answered") this.afterNegotiationSettled(peer);
       } catch {
         if (!this.destroyed) peer.connectionState = "failed";
       }
       if (!this.destroyed) { this.updateStatsPolling(); this.callbacks.onPeersUpdated(); }
       return;
     }
-    if (signal.type === "answer" && this.shouldInitiateOffer(signal.fromUserId)) {
+    if (signal.type === "answer") {
       const peer = this.peers.get(signal.fromUserId);
-      if (peer) await handleIncomingAnswer(peer, signal.sdp).catch(() => undefined);
+      if (!peer) return;
+      const applied = await handleIncomingAnswer(peer, signal.sdp).catch(() => false);
+      if (applied) this.afterNegotiationSettled(peer);
+    }
+  }
+
+  setScreenStream(stream: MediaStream | null): void {
+    if (this.destroyed) return;
+    this.screenStream = stream;
+    for (const peer of this.peers.values()) {
+      const detached = detachLocalScreenTracks(peer);
+      const attached = stream ? attachLocalScreenTracks(peer, stream) : false;
+      if (detached || attached) void this.dispatchOffer(peer, false);
     }
   }
 
@@ -192,9 +184,7 @@ export class P2PMeshEngine {
     this.localStream = newStream;
     const newTrack = newStream.getAudioTracks()[0] ?? null;
     if (!newTrack) return;
-    await Promise.all(
-      Array.from(this.peers.values()).map((peer) => replacePeerAudioTrack(peer.pc, newTrack)),
-    );
+    await Promise.all(Array.from(this.peers.values()).map((peer) => replacePeerAudioTrack(peer, newTrack)));
   }
 
   setOutputConfig(outputDeviceId: string, deafened: boolean): void {
@@ -225,21 +215,15 @@ export class P2PMeshEngine {
     }
   }
 
-  getPeerStates(): VoicePeerState[] {
-    return buildPeerStates(this.peers.values());
-  }
-
-  getAverageLatencyMs(): number | null {
-    return computeAverageLatencyMs(this.peers.values());
-  }
+  getRemoteScreenStreams(): ScreenShareStream[] { return buildRemoteScreenShares(this.peers.values()); }
+  getPeerStates(): VoicePeerState[] { return buildPeerStates(this.peers.values()); }
+  getAverageLatencyMs(): number | null { return computeAverageLatencyMs(this.peers.values()); }
 
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.statsIntervalId !== null) {
-      window.clearInterval(this.statsIntervalId);
-      this.statsIntervalId = null;
-    }
+    this.screenStream = null;
+    if (this.statsIntervalId !== null) { window.clearInterval(this.statsIntervalId); this.statsIntervalId = null; }
     for (const userId of Array.from(this.peers.keys())) this.removePeer(userId);
     this.earlyIceQueues.clear();
   }
