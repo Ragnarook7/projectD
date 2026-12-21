@@ -120,6 +120,8 @@ export function VoiceControlPanel({
             selectedInputDeviceId={snapshot.selectedInputDeviceId}
             selectedOutputDeviceId={snapshot.selectedOutputDeviceId}
             sinkIdSupported={sinkIdSupported}
+            isMuted={snapshot.isMuted}
+            isDeafened={snapshot.isDeafened}
             onSelectInput={onSelectInputDevice}
             onSelectOutput={onSelectOutputDevice}
             onRefreshDevices={onRefreshDevices}

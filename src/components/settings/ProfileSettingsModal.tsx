@@ -13,6 +13,8 @@ interface ProfileSettingsModalProps {
   selectedInputDeviceId: string;
   selectedOutputDeviceId: string;
   sinkIdSupported: boolean;
+  isMuted?: boolean;
+  isDeafened?: boolean;
   onSelectInputDevice: (deviceId: string) => Promise<void>;
   onSelectOutputDevice: (deviceId: string) => Promise<void>;
   onRefreshDevices: () => Promise<void>;
@@ -28,6 +30,8 @@ export function ProfileSettingsModal({
   selectedInputDeviceId,
   selectedOutputDeviceId,
   sinkIdSupported,
+  isMuted = false,
+  isDeafened = false,
   onSelectInputDevice,
   onSelectOutputDevice,
   onRefreshDevices,
@@ -115,6 +119,8 @@ export function ProfileSettingsModal({
               selectedInputDeviceId={selectedInputDeviceId}
               selectedOutputDeviceId={selectedOutputDeviceId}
               sinkIdSupported={sinkIdSupported}
+              isMuted={isMuted}
+              isDeafened={isDeafened}
               onSelectInput={onSelectInputDevice}
               onSelectOutput={onSelectOutputDevice}
               onRefreshDevices={onRefreshDevices}

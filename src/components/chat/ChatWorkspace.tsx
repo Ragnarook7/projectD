@@ -231,6 +231,8 @@ export function ChatWorkspace({
           selectedInputDeviceId={voice.snapshot.selectedInputDeviceId}
           selectedOutputDeviceId={voice.snapshot.selectedOutputDeviceId}
           sinkIdSupported={voice.sinkIdSupported}
+          isMuted={voice.snapshot.isMuted}
+          isDeafened={voice.snapshot.isDeafened}
           onSelectInputDevice={voice.selectInputDevice}
           onSelectOutputDevice={voice.selectOutputDevice}
           onRefreshDevices={voice.refreshDevices}

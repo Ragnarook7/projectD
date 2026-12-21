@@ -1,6 +1,11 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  isNativeAudioAvailable,
+  listNativeVoiceAudioDevices,
+  selectNativeAudioDevices,
+} from "../../core/audio/nativeAudio";
 import type { AppSupabaseClient } from "../../core/supabase/client";
 import type { Profile } from "../../core/supabase/types";
 import {
@@ -50,17 +55,20 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
   const [screenStreams, setScreenStreams] = useState<ScreenShareStream[]>([]);
   const [inputDevices, setInputDevices] = useState<VoiceAudioDevice[]>([]);
   const [outputDevices, setOutputDevices] = useState<VoiceAudioDevice[]>([]);
-  const sinkIdSupported = isSinkIdSupported();
+  const isNative = isNativeAudioAvailable();
+  const sinkIdSupported = isNative ? true : isSinkIdSupported();
 
   const refreshDevices = useCallback(async () => {
     try {
-      const { inputs, outputs } = await listAudioDevices();
+      const { inputs, outputs } = isNative
+        ? await listNativeVoiceAudioDevices()
+        : await listAudioDevices();
       setInputDevices(inputs);
       setOutputDevices(outputs);
-    } catch {
-      // Ignore device enumeration errors if mediaDevices is restricted
+    } catch (err) {
+      if (isNative) console.warn("[native-audio] list devices failed:", err);
     }
-  }, []);
+  }, [isNative]);
 
   useEffect(() => {
     const machine = new VoiceStateMachine({
@@ -113,7 +121,7 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
         .catch(() => undefined);
     }
 
-    const mediaDevices = navigator.mediaDevices;
+    const mediaDevices = isNative ? undefined : navigator.mediaDevices;
     const handleDeviceChange = () => {
       void refreshDevices();
     };
@@ -132,7 +140,7 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
         machineRef.current = null;
       }
     };
-  }, [client, profile.id, refreshDevices]);
+  }, [client, isNative, profile.id, refreshDevices]);
 
   useEffect(() => {
     machineRef.current?.updateLocalProfile(profile.username, profile.avatar_url);
@@ -174,11 +182,13 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
 
   const selectInputDevice = useCallback(async (deviceId: string) => {
     await machineRef.current?.setInputDevice(deviceId);
-  }, []);
+    if (isNative) await selectNativeAudioDevices({ inputId: deviceId, outputId: machineRef.current?.getSnapshot().selectedOutputDeviceId });
+  }, [isNative]);
 
   const selectOutputDevice = useCallback(async (deviceId: string) => {
     await machineRef.current?.setOutputDevice(deviceId);
-  }, []);
+    if (isNative) await selectNativeAudioDevices({ inputId: machineRef.current?.getSnapshot().selectedInputDeviceId, outputId: deviceId });
+  }, [isNative]);
 
   const handleVoiceChannelDeleted = useCallback(async (channelId: string) => {
     await machineRef.current?.handleChannelDeleted(channelId);

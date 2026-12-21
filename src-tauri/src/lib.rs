@@ -1,9 +1,9 @@
+mod audio;
 mod audio_capture;
 mod shortcuts;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
 
 #[cfg(target_os = "macos")]
 mod macos_webkit {
@@ -176,9 +176,22 @@ mod macos_webkit {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(audio::AudioEngineState::default())
         .on_permission_request(|_webview, kind| match kind {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
+        })
+        .invoke_handler(tauri::generate_handler![
+            audio::commands::audio_list_devices,
+            audio::commands::audio_start_loopback,
+            audio::commands::audio_stop_loopback,
+            audio::commands::audio_set_state,
+            audio::commands::audio_select_devices,
+        ])
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                let _ = window.state::<audio::AudioEngineState>().stop_loopback();
+            }
         })
         .setup(|_app| {
             #[cfg(target_os = "macos")]

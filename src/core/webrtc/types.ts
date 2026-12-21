@@ -91,6 +91,7 @@ export interface VoiceAudioDevice {
   deviceId: string;
   label: string;
   kind: "audioinput" | "audiooutput";
+  isDefault?: boolean;
 }
 
 export interface VoiceOfferSignal {

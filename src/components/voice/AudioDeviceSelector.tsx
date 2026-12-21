@@ -1,5 +1,19 @@
 import { useState } from "react";
+import { isNativeAudioAvailable } from "../../core/audio/nativeAudio";
 import type { VoiceAudioDevice } from "../../core/webrtc/types";
+import { NativeAudioDiagnostics } from "./NativeAudioDiagnostics";
+import { useNativeAudioLoopback } from "./useNativeAudioLoopback";
+
+const SELECT_DARK_STYLE = {
+  colorScheme: "dark" as const,
+  backgroundColor: "#09090b",
+  color: "#f4f4f5",
+};
+
+const OPTION_DARK_STYLE = {
+  backgroundColor: "#18181b",
+  color: "#f4f4f5",
+};
 
 interface AudioDeviceSelectorProps {
   inputs: VoiceAudioDevice[];
@@ -7,6 +21,8 @@ interface AudioDeviceSelectorProps {
   selectedInputDeviceId: string;
   selectedOutputDeviceId: string;
   sinkIdSupported: boolean;
+  isMuted?: boolean;
+  isDeafened?: boolean;
   onSelectInput: (deviceId: string) => Promise<void>;
   onSelectOutput: (deviceId: string) => Promise<void>;
   onRefreshDevices: () => Promise<void>;
@@ -19,13 +35,24 @@ export function AudioDeviceSelector({
   selectedInputDeviceId,
   selectedOutputDeviceId,
   sinkIdSupported,
+  isMuted = false,
+  isDeafened = false,
   onSelectInput,
   onSelectOutput,
   onRefreshDevices,
   compact = false,
 }: AudioDeviceSelectorProps) {
+  const isNative = isNativeAudioAvailable();
+  const showOutputSelect = isNative || sinkIdSupported;
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loopback = useNativeAudioLoopback({
+    selectedInputDeviceId,
+    selectedOutputDeviceId,
+    isMuted,
+    isDeafened,
+  });
 
   async function handleInputChange(nextId: string) {
     setDeviceError(null);
@@ -58,6 +85,12 @@ export function AudioDeviceSelector({
     setDeviceError(null);
     try {
       await onRefreshDevices();
+    } catch (error) {
+      setDeviceError(
+        error instanceof Error
+          ? error.message
+          : "Impossible d'actualiser la liste des périphériques audio.",
+      );
     } finally {
       setIsRefreshing(false);
     }
@@ -90,19 +123,21 @@ export function AudioDeviceSelector({
           id={compact ? "quick-audio-input" : "settings-audio-input"}
           value={selectedInputDeviceId}
           onChange={(event) => void handleInputChange(event.target.value)}
-          style={{ colorScheme: "dark" }}
+          style={SELECT_DARK_STYLE}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
         >
-          <option value="default" className="bg-zinc-900 text-zinc-100">
+          <option value="default" style={OPTION_DARK_STYLE} className="bg-zinc-900 text-zinc-100">
             Microphone par défaut du système
           </option>
           {inputs.map((device) => (
             <option
               key={device.deviceId}
               value={device.deviceId}
+              style={OPTION_DARK_STYLE}
               className="bg-zinc-900 text-zinc-100"
             >
               {device.label}
+              {device.isDefault ? " (défaut système)" : ""}
             </option>
           ))}
         </select>
@@ -115,24 +150,26 @@ export function AudioDeviceSelector({
         >
           Casque / haut-parleurs (sortie)
         </label>
-        {sinkIdSupported ? (
+        {showOutputSelect ? (
           <select
             id={compact ? "quick-audio-output" : "settings-audio-output"}
             value={selectedOutputDeviceId}
             onChange={(event) => void handleOutputChange(event.target.value)}
-            style={{ colorScheme: "dark" }}
+            style={SELECT_DARK_STYLE}
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
           >
-            <option value="default" className="bg-zinc-900 text-zinc-100">
+            <option value="default" style={OPTION_DARK_STYLE} className="bg-zinc-900 text-zinc-100">
               Sortie par défaut du système
             </option>
             {outputs.map((device) => (
               <option
                 key={device.deviceId}
                 value={device.deviceId}
+                style={OPTION_DARK_STYLE}
                 className="bg-zinc-900 text-zinc-100"
               >
                 {device.label}
+                {device.isDefault ? " (défaut système)" : ""}
               </option>
             ))}
           </select>
@@ -143,6 +180,23 @@ export function AudioDeviceSelector({
           </p>
         )}
       </div>
+
+      {isNative && (
+        <NativeAudioDiagnostics
+          compact={compact}
+          isRunning={loopback.isRunning}
+          isToggling={loopback.isToggling}
+          error={loopback.error}
+          level={loopback.level}
+          vadThreshold={loopback.vadThreshold}
+          outputGain={loopback.outputGain}
+          isMuted={isMuted}
+          isDeafened={isDeafened}
+          onToggleLoopback={loopback.toggleLoopback}
+          onChangeVadThreshold={loopback.setVadThreshold}
+          onChangeOutputGain={loopback.setOutputGain}
+        />
+      )}
 
       {deviceError !== null && (
         <p className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200">
