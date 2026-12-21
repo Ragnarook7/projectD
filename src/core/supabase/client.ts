@@ -26,6 +26,9 @@ export function getSupabaseClient(config: ByocConfig): AppSupabaseClient {
       autoRefreshToken: true,
       detectSessionInUrl: false,
     },
+    realtime: {
+      heartbeatIntervalMs: 15_000,
+    },
   });
   cachedConfigSignature = signature;
   return cachedClient;

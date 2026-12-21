@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { saveProfileChanges } from "../../core/media/profileMediaUpload";
+import { useEffect, useState } from "react";
 import type { AppSupabaseClient } from "../../core/supabase/client";
 import type { Profile } from "../../core/supabase/types";
-import { UserAvatar } from "../chat/UserAvatar";
+import type { VoiceAudioDevice } from "../../core/webrtc/types";
+import { AudioDeviceSelector } from "../voice/AudioDeviceSelector";
+import { ProfileAppearanceForm } from "./ProfileAppearanceForm";
 
 interface ProfileSettingsModalProps {
   client: AppSupabaseClient;
   profile: Profile;
+  inputDevices: VoiceAudioDevice[];
+  outputDevices: VoiceAudioDevice[];
+  selectedInputDeviceId: string;
+  selectedOutputDeviceId: string;
+  sinkIdSupported: boolean;
+  onSelectInputDevice: (deviceId: string) => Promise<void>;
+  onSelectOutputDevice: (deviceId: string) => Promise<void>;
+  onRefreshDevices: () => Promise<void>;
   onClose: () => void;
   onProfileUpdated: (updated: Profile) => void;
 }
@@ -14,20 +23,19 @@ interface ProfileSettingsModalProps {
 export function ProfileSettingsModal({
   client,
   profile,
+  inputDevices,
+  outputDevices,
+  selectedInputDeviceId,
+  selectedOutputDeviceId,
+  sinkIdSupported,
+  onSelectInputDevice,
+  onSelectOutputDevice,
+  onRefreshDevices,
   onClose,
   onProfileUpdated,
 }: ProfileSettingsModalProps) {
-  const [username, setUsername] = useState(profile.username);
-  const [pendingAvatar, setPendingAvatar] = useState<File | null>(null);
-  const [pendingBanner, setPendingBanner] = useState<File | null>(null);
-  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(profile.avatar_url);
-  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(profile.banner_url);
-  const [clearAvatar, setClearAvatar] = useState(false);
-  const [clearBanner, setClearBanner] = useState(false);
+  const [activeTab, setActiveTab] = useState<"profile" | "audio">("profile");
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const avatarBlobRef = useRef<string | null>(null);
-  const bannerBlobRef = useRef<string | null>(null);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -39,74 +47,11 @@ export function ProfileSettingsModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isSaving, onClose]);
 
-  useEffect(() => {
-    return () => {
-      if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
-      if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
-    };
-  }, []);
-
-  function replacePreviewBlob(ref: { current: string | null }, file: File | null): string | null {
-    if (ref.current) {
-      URL.revokeObjectURL(ref.current);
-      ref.current = null;
-    }
-    if (!file) return null;
-    const blobUrl = URL.createObjectURL(file);
-    ref.current = blobUrl;
-    return blobUrl;
-  }
-
-  function handleAvatarChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setErrorMessage(null);
-    setPendingAvatar(file);
-    setClearAvatar(false);
-    setAvatarPreviewUrl(replacePreviewBlob(avatarBlobRef, file));
-  }
-
-  function handleBannerChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setErrorMessage(null);
-    setPendingBanner(file);
-    setClearBanner(false);
-    setBannerPreviewUrl(replacePreviewBlob(bannerBlobRef, file));
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      const updated = await saveProfileChanges(client, {
-        profile,
-        username,
-        pendingAvatar,
-        pendingBanner,
-        clearAvatar,
-        clearBanner,
-      });
-      onProfileUpdated(updated);
-      onClose();
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Impossible de mettre à jour le profil.",
-      );
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Paramètres du profil"
+      aria-label="Paramètres"
       onClick={() => !isSaving && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
     >
@@ -114,129 +59,77 @@ export function ProfileSettingsModal({
         onClick={(event) => event.stopPropagation()}
         className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl"
       >
-        <div className="relative h-32 bg-gradient-to-r from-indigo-900/70 via-zinc-800 to-zinc-900">
-          {bannerPreviewUrl && (
-            <img
-              src={bannerPreviewUrl}
-              alt="Bannière de profil"
-              className="h-full w-full object-cover"
-            />
-          )}
-          <div className="absolute top-3 right-3 flex gap-1.5">
-            <label className="cursor-pointer rounded-lg bg-zinc-950/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-900">
-              Changer bannière
-              <input
-                type="file"
-                accept="image/*"
-                disabled={isSaving}
-                onChange={handleBannerChange}
-                className="hidden"
-              />
-            </label>
-            {bannerPreviewUrl && (
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => {
-                  replacePreviewBlob(bannerBlobRef, null);
-                  setPendingBanner(null);
-                  setBannerPreviewUrl(null);
-                  setClearBanner(true);
-                }}
-                className="cursor-pointer rounded-lg bg-zinc-950/80 px-2 py-1 text-xs text-rose-300 hover:bg-zinc-900"
-              >
-                Retirer
-              </button>
-            )}
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="px-6 pb-6">
-          <div className="-mt-10 mb-5 flex items-end justify-between gap-4">
-            <div className="rounded-full border-4 border-zinc-900 bg-zinc-900">
-              <UserAvatar
-                username={username || profile.username}
-                avatarUrl={avatarPreviewUrl}
-                sizeClass="h-20 w-20"
-                textSizeClass="text-2xl"
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <label className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-zinc-700">
-                Changer avatar
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={isSaving}
-                  onChange={handleAvatarChange}
-                  className="hidden"
-                />
-              </label>
-              {avatarPreviewUrl && (
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => {
-                    replacePreviewBlob(avatarBlobRef, null);
-                    setPendingAvatar(null);
-                    setAvatarPreviewUrl(null);
-                    setClearAvatar(true);
-                  }}
-                  className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-zinc-800"
-                >
-                  Retirer
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="mb-4">
-            <label
-              htmlFor="profile-username"
-              className="mb-1.5 block text-xs font-semibold tracking-wide text-zinc-300 uppercase"
-            >
-              Pseudo
-            </label>
-            <input
-              id="profile-username"
-              type="text"
-              value={username}
-              minLength={2}
-              maxLength={32}
-              disabled={isSaving}
-              onChange={(event) => setUsername(event.target.value)}
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
-            />
-            <p className="mt-1.5 text-[11px] text-zinc-500">
-              Avatar : WebP 512×512 max ou GIF/WebP animé &lt; 2 Mo · Bannière : WebP 1200×400 max.
-            </p>
-          </div>
-
-          {errorMessage !== null && (
-            <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-200">
-              {errorMessage}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2">
+        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-950/60 px-4 py-2.5">
+          <div className="flex gap-1.5">
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
-              className="cursor-pointer rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              onClick={() => setActiveTab("profile")}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === "profile"
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
+              }`}
             >
-              Annuler
+              Profil
             </button>
             <button
-              type="submit"
+              type="button"
               disabled={isSaving}
-              className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              onClick={() => setActiveTab("audio")}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === "audio"
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
+              }`}
             >
-              {isSaving ? "Enregistrement..." : "Enregistrer"}
+              Audio &amp; Périphériques
             </button>
           </div>
-        </form>
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            aria-label="Fermer"
+            className="cursor-pointer rounded-lg px-2 py-1 text-xs text-zinc-400 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50"
+          >
+            ✕
+          </button>
+        </div>
+
+        {activeTab === "profile" ? (
+          <ProfileAppearanceForm
+            client={client}
+            profile={profile}
+            isSaving={isSaving}
+            onSavingChange={setIsSaving}
+            onClose={onClose}
+            onProfileUpdated={onProfileUpdated}
+          />
+        ) : (
+          <div className="p-6">
+            <AudioDeviceSelector
+              inputs={inputDevices}
+              outputs={outputDevices}
+              selectedInputDeviceId={selectedInputDeviceId}
+              selectedOutputDeviceId={selectedOutputDeviceId}
+              sinkIdSupported={sinkIdSupported}
+              onSelectInput={onSelectInputDevice}
+              onSelectOutput={onSelectOutputDevice}
+              onRefreshDevices={onRefreshDevices}
+            />
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

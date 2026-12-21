@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createTextChannel,
-  deleteTextChannel,
+  createVoiceChannel,
+  deleteChannelRecord,
   fetchChannels,
   pickDefaultTextChannel,
   removeChannelById,
@@ -11,10 +12,16 @@ import {
 import type { AppSupabaseClient } from "../../core/supabase/client";
 import type { Channel } from "../../core/supabase/types";
 
-export function useChannelsState(client: AppSupabaseClient, userId: string) {
+export function useChannelsState(
+  client: AppSupabaseClient,
+  userId: string,
+  onChannelDeleted?: (channelId: string) => void,
+) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const onChannelDeletedRef = useRef(onChannelDeleted);
+  onChannelDeletedRef.current = onChannelDeleted;
 
   const textChannels = useMemo(
     () => channels.filter((channel) => channel.type === "text"),
@@ -58,6 +65,7 @@ export function useChannelsState(client: AppSupabaseClient, userId: string) {
         setChannels((prev) => upsertChannel(prev, incomingChannel));
       },
       onDelete: (deletedChannelId) => {
+        onChannelDeletedRef.current?.(deletedChannelId);
         setChannels((prev) => {
           const next = removeChannelById(prev, deletedChannelId);
           setActiveChannelId((current) =>
@@ -95,8 +103,18 @@ export function useChannelsState(client: AppSupabaseClient, userId: string) {
     setActiveChannelId(created.id);
   }
 
+  async function createVoiceChannelByName(name: string) {
+    const maxPosition = voiceChannels.reduce(
+      (max, channel) => Math.max(max, channel.position),
+      0,
+    );
+    const created = await createVoiceChannel(client, name, maxPosition + 1, userId);
+    setChannels((prev) => upsertChannel(prev, created));
+  }
+
   async function deleteChannel(channel: Channel) {
-    await deleteTextChannel(client, channel);
+    await deleteChannelRecord(client, channel);
+    onChannelDeletedRef.current?.(channel.id);
     setChannels((prev) => {
       const next = removeChannelById(prev, channel.id);
       if (activeChannelId === channel.id) {
@@ -114,6 +132,7 @@ export function useChannelsState(client: AppSupabaseClient, userId: string) {
     channelError,
     setActiveChannelId,
     createChannel,
+    createVoiceChannel: createVoiceChannelByName,
     deleteChannel,
   };
 }

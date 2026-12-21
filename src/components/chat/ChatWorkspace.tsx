@@ -4,6 +4,8 @@ import { signOutServer } from "../../core/supabase/auth";
 import { getSupabaseClient } from "../../core/supabase/client";
 import type { Profile } from "../../core/supabase/types";
 import { ProfileSettingsModal } from "../settings/ProfileSettingsModal";
+import { ScreenShareGrid, type StreamLayoutMode } from "../voice/ScreenShareGrid";
+import { useVoiceSession } from "../voice/useVoiceSession";
 import { ChannelSidebar } from "./ChannelSidebar";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
@@ -27,7 +29,20 @@ export function ChatWorkspace({
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [streamLayout, setStreamLayout] = useState<StreamLayoutMode>("split");
   const dragDepthRef = useRef(0);
+
+  const voice = useVoiceSession(client, profile);
+  const hasScreenStreams = voice.screenStreams.length > 0;
+  const showVideoGrid = hasScreenStreams && streamLayout !== "chat";
+  const showChatArea = !hasScreenStreams || streamLayout !== "focus";
+
+  function handleToggleScreenShare(): Promise<void> {
+    if (!voice.snapshot.isScreenSharing) {
+      setStreamLayout((prev) => (prev === "chat" ? "split" : prev));
+    }
+    return voice.toggleScreenShare();
+  }
 
   const {
     textChannels,
@@ -37,8 +52,11 @@ export function ChatWorkspace({
     channelError,
     setActiveChannelId,
     createChannel,
+    createVoiceChannel,
     deleteChannel,
-  } = useChannelsState(client, profile.id);
+  } = useChannelsState(client, profile.id, (deletedId) => {
+    void voice.handleVoiceChannelDeleted(deletedId);
+  });
 
   const {
     messages,
@@ -55,6 +73,7 @@ export function ChatWorkspace({
   async function handleSignOut() {
     setIsSigningOut(true);
     try {
+      await voice.teardownVoice();
       await signOutServer(config);
       onDisconnected();
     } finally {
@@ -63,49 +82,29 @@ export function ChatWorkspace({
   }
 
   function isImageFileCandidate(file: File): boolean {
-    return (
-      file.type.startsWith("image/") ||
-      /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name)
-    );
+    return file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name);
   }
-
   function hasImageFile(dataTransfer: DataTransfer): boolean {
-    return Array.from(dataTransfer.items).some(
-      (item) => item.kind === "file" && (item.type.startsWith("image/") || item.type === ""),
-    );
+    return Array.from(dataTransfer.items).some((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === ""));
   }
-
   function handleDragEnter(event: DragEvent<HTMLElement>) {
     if (!activeChannel || !hasImageFile(event.dataTransfer)) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDraggingImage(true);
+    event.preventDefault(); dragDepthRef.current += 1; setIsDraggingImage(true);
   }
-
   function handleDragOver(event: DragEvent<HTMLElement>) {
     if (!activeChannel || !hasImageFile(event.dataTransfer)) return;
     event.preventDefault();
   }
-
   function handleDragLeave(event: DragEvent<HTMLElement>) {
     if (!isDraggingImage) return;
-    event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
-      setIsDraggingImage(false);
-    }
+    event.preventDefault(); dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDraggingImage(false);
   }
-
   function handleDrop(event: DragEvent<HTMLElement>) {
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDraggingImage(false);
+    event.preventDefault(); dragDepthRef.current = 0; setIsDraggingImage(false);
     if (!activeChannel) return;
-
     const imageFile = Array.from(event.dataTransfer.files).find(isImageFileCandidate);
-    if (imageFile) {
-      sendImageMessage(imageFile);
-    }
+    if (imageFile) sendImageMessage(imageFile);
   }
 
   return (
@@ -118,11 +117,14 @@ export function ChatWorkspace({
         activeChannelId={activeChannelId}
         channelError={channelError}
         isSigningOut={isSigningOut}
+        voice={voice}
         onSelectChannel={setActiveChannelId}
         onCreateChannel={createChannel}
+        onCreateVoiceChannel={createVoiceChannel}
         onDeleteChannel={deleteChannel}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onSignOut={handleSignOut}
+        onToggleScreenShare={handleToggleScreenShare}
       />
 
       <main
@@ -140,41 +142,68 @@ export function ChatWorkspace({
             </h2>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isRealtimeConnected ? "bg-emerald-400" : "bg-amber-400"
-              }`}
-            />
-            {isRealtimeConnected ? "En direct" : "Connexion..."}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {hasScreenStreams && streamLayout === "chat" && (
+              <button
+                type="button"
+                onClick={() => setStreamLayout("split")}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 px-2.5 py-1 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-900/70"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                Voir le stream ({voice.screenStreams.length})
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isRealtimeConnected ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+              {isRealtimeConnected ? "En direct" : "Connexion..."}
+            </span>
+          </div>
         </header>
 
-        {activeChannel ? (
-          <>
-            <MessageList
-              channelName={activeChannel.name}
-              messages={messages}
-              currentUserId={profile.id}
-              isAdmin={profile.is_admin}
-              isLoading={isLoadingMessages}
-              errorMessage={chatError}
-              onDeleteMessage={(msg) => void deleteMessage(msg)}
-              onRetryMessage={retryMessage}
-            />
-            <MessageComposer
-              channelName={activeChannel.name}
-              klipyApiKey={config.klipyApiKey}
-              userId={profile.id}
-              disabled={!activeChannel}
-              onSendText={sendTextMessage}
-              onSendGif={sendGifMessage}
-              onSendImage={sendImageMessage}
-            />
-          </>
-        ) : (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-500">
-            Aucun salon textuel disponible.
+        {showVideoGrid && (
+          <ScreenShareGrid
+            streams={voice.screenStreams}
+            isDeafened={voice.snapshot.isDeafened}
+            outputDeviceId={voice.snapshot.selectedOutputDeviceId}
+            sinkIdSupported={voice.sinkIdSupported}
+            layout={streamLayout === "focus" ? "focus" : "split"}
+            onChangeLayout={setStreamLayout}
+          />
+        )}
+
+        {showChatArea && (
+          <div className={`flex min-h-0 flex-col ${showVideoGrid ? "min-h-[200px] flex-[2]" : "flex-1"}`}>
+            {activeChannel ? (
+              <>
+                <MessageList
+                  channelName={activeChannel.name}
+                  messages={messages}
+                  currentUserId={profile.id}
+                  isAdmin={profile.is_admin}
+                  isLoading={isLoadingMessages}
+                  errorMessage={chatError}
+                  onDeleteMessage={(msg) => void deleteMessage(msg)}
+                  onRetryMessage={retryMessage}
+                />
+                <MessageComposer
+                  channelName={activeChannel.name}
+                  klipyApiKey={config.klipyApiKey}
+                  userId={profile.id}
+                  disabled={!activeChannel}
+                  onSendText={sendTextMessage}
+                  onSendGif={sendGifMessage}
+                  onSendImage={sendImageMessage}
+                />
+              </>
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-500">
+                Aucun salon textuel disponible.
+              </div>
+            )}
           </div>
         )}
 
@@ -196,6 +225,14 @@ export function ChatWorkspace({
         <ProfileSettingsModal
           client={client}
           profile={profile}
+          inputDevices={voice.inputDevices}
+          outputDevices={voice.outputDevices}
+          selectedInputDeviceId={voice.snapshot.selectedInputDeviceId}
+          selectedOutputDeviceId={voice.snapshot.selectedOutputDeviceId}
+          sinkIdSupported={voice.sinkIdSupported}
+          onSelectInputDevice={voice.selectInputDevice}
+          onSelectOutputDevice={voice.selectOutputDevice}
+          onRefreshDevices={voice.refreshDevices}
           onClose={() => setIsSettingsOpen(false)}
           onProfileUpdated={onProfileUpdated}
         />

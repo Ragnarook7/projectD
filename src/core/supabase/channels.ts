@@ -1,11 +1,16 @@
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import type { AppSupabaseClient } from "./client";
-import type { Channel } from "./types";
+import type { Channel, ChannelType } from "./types";
 
-const DEFAULT_CHANNEL_NAME = "général";
+const DEFAULT_TEXT_CHANNEL_NAME = "général";
+const DEFAULT_VOICE_CHANNEL_NAME = "général vocal";
 
 export function isProtectedDefaultChannel(channel: Channel): boolean {
-  return channel.type === "text" && channel.name.trim().toLowerCase() === DEFAULT_CHANNEL_NAME;
+  const normalized = channel.name.trim().toLowerCase();
+  if (channel.type === "text") {
+    return normalized === DEFAULT_TEXT_CHANNEL_NAME;
+  }
+  return normalized === DEFAULT_VOICE_CHANNEL_NAME;
 }
 
 export function sortChannels(channels: Channel[]): Channel[] {
@@ -56,9 +61,10 @@ export async function fetchChannels(client: AppSupabaseClient): Promise<Channel[
   return sortChannels(data ?? []);
 }
 
-export async function createTextChannel(
+export async function createChannel(
   client: AppSupabaseClient,
   rawName: string,
+  type: ChannelType,
   nextPosition: number,
   createdBy: string,
 ): Promise<Channel> {
@@ -71,7 +77,7 @@ export async function createTextChannel(
     .from("channels")
     .insert({
       name: trimmed,
-      type: "text",
+      type,
       position: nextPosition,
       created_by: createdBy,
     })
@@ -84,18 +90,44 @@ export async function createTextChannel(
   return data;
 }
 
-export async function deleteTextChannel(
+export async function createTextChannel(
+  client: AppSupabaseClient,
+  rawName: string,
+  nextPosition: number,
+  createdBy: string,
+): Promise<Channel> {
+  return createChannel(client, rawName, "text", nextPosition, createdBy);
+}
+
+export async function createVoiceChannel(
+  client: AppSupabaseClient,
+  rawName: string,
+  nextPosition: number,
+  createdBy: string,
+): Promise<Channel> {
+  return createChannel(client, rawName, "voice", nextPosition, createdBy);
+}
+
+export async function deleteChannelRecord(
   client: AppSupabaseClient,
   channel: Channel,
 ): Promise<void> {
   if (isProtectedDefaultChannel(channel)) {
-    throw new Error("Le salon #général ne peut pas être supprimé.");
+    const label = channel.type === "text" ? `#${channel.name}` : channel.name;
+    throw new Error(`Le salon ${label} ne peut pas être supprimé.`);
   }
 
   const { error } = await client.from("channels").delete().eq("id", channel.id);
   if (error) {
     throw new Error(error.message);
   }
+}
+
+export async function deleteTextChannel(
+  client: AppSupabaseClient,
+  channel: Channel,
+): Promise<void> {
+  await deleteChannelRecord(client, channel);
 }
 
 export interface ChannelSubscriptionCallbacks {
