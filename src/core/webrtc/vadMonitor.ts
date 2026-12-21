@@ -56,22 +56,27 @@ export class VoiceActivityMonitor {
   }
 
   private ensureAudioContext(): AudioContext | null {
-    if (this.audioContext) {
-      if (this.audioContext.state === "suspended") {
-        void this.audioContext.resume().catch(() => undefined);
+    if (!this.audioContext) {
+      const Ctor = getAudioContextConstructor();
+      if (!Ctor) {
+        return null;
       }
-      return this.audioContext;
+      this.audioContext = new Ctor();
     }
-
-    const Ctor = getAudioContextConstructor();
-    if (!Ctor) {
-      return null;
-    }
-    this.audioContext = new Ctor();
     if (this.audioContext.state === "suspended") {
-      void this.audioContext.resume().catch(() => undefined);
+      void this.audioContext.resume().catch((err) => {
+        console.warn("[vad] AudioContext resume() failed:", err);
+      });
     }
     return this.audioContext;
+  }
+
+  /**
+   * Crée et reprend l'AudioContext dès le clic utilisateur pour éviter
+   * le blocage autoplay sur WKWebView / WebKitGTK.
+   */
+  resumeAudioContext(): void {
+    this.ensureAudioContext();
   }
 
   setLocalStream(userId: string, stream: MediaStream | null, muted: boolean): void {
@@ -191,7 +196,7 @@ export class VoiceActivityMonitor {
     }
   }
 
-  clearAll(): void {
+  clearSources(): void {
     this.stopMetering();
     for (const tracked of this.sources.values()) {
       tracked.source.disconnect();
@@ -203,6 +208,10 @@ export class VoiceActivityMonitor {
       this.currentSpeaking = new Set();
       this.onSpeakingChange(this.currentSpeaking);
     }
+  }
+
+  clearAll(): void {
+    this.clearSources();
     if (this.audioContext) {
       void this.audioContext.close().catch(() => undefined);
       this.audioContext = null;

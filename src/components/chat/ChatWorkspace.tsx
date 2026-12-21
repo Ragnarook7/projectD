@@ -172,6 +172,7 @@ export function ChatWorkspace({
             sinkIdSupported={voice.sinkIdSupported}
             layout={streamLayout === "focus" ? "focus" : "split"}
             onChangeLayout={setStreamLayout}
+            getStreamStats={voice.getStreamStats}
           />
         )}
 

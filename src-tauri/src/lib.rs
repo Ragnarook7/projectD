@@ -47,6 +47,25 @@ mod macos_webkit {
             return;
         }
 
+        if responds_to(config, sel!(setMediaTypesRequiringUserActionForPlayback:)) {
+            let _: () = unsafe {
+                msg_send![config, setMediaTypesRequiringUserActionForPlayback: 0usize]
+            };
+            let current = if responds_to(config, sel!(mediaTypesRequiringUserActionForPlayback)) {
+                let val: usize = unsafe { msg_send![config, mediaTypesRequiringUserActionForPlayback] };
+                Some(val)
+            } else {
+                None
+            };
+            eprintln!(
+                "[webkit-media] configuration.mediaTypesRequiringUserActionForPlayback={current:?}"
+            );
+        } else {
+            eprintln!(
+                "[webkit-media] WKWebViewConfiguration does not respond to setMediaTypesRequiringUserActionForPlayback:; skipped"
+            );
+        }
+
         let media_capture_enabled = if responds_to(config, sel!(_mediaCaptureEnabled)) {
             let val: Bool = unsafe { msg_send![config, _mediaCaptureEnabled] };
             Some(val.as_bool())
@@ -175,6 +194,7 @@ pub fn run() {
                     if let Some(settings) = webview.inner().settings() {
                         settings.set_enable_media_stream(true);
                         settings.set_enable_webrtc(true);
+                        settings.set_media_playback_requires_user_gesture(false);
                     }
                 });
             }

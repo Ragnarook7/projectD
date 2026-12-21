@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { ScreenShareStream } from "../../core/webrtc/types";
+import type {
+  ScreenShareStream,
+  StreamDiagnosticStats,
+} from "../../core/webrtc/types";
 import { UserAvatar } from "../chat/UserAvatar";
+import { StreamStatsBadge } from "./StreamStatsBadge";
 
 interface ScreenShareTileProps {
   share: ScreenShareStream;
   isDeafened: boolean;
   outputDeviceId: string;
   sinkIdSupported: boolean;
+  getStreamStats: (share: ScreenShareStream) => Promise<StreamDiagnosticStats | null>;
 }
 
 type FullscreenCapableElement = HTMLDivElement & {
@@ -18,7 +23,7 @@ type FullscreenCapableDocument = Document & {
   webkitExitFullscreen?: () => Promise<void> | void;
 };
 
-type SinkIdCapableVideoElement = HTMLVideoElement & {
+type SinkIdCapableAudioElement = HTMLAudioElement & {
   setSinkId?: (sinkId: string) => Promise<void>;
 };
 
@@ -27,14 +32,16 @@ export function ScreenShareTile({
   isDeafened,
   outputDeviceId,
   sinkIdSupported,
+  getStreamStats,
 }: ScreenShareTileProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [volumePercent, setVolumePercent] = useState(100);
   const [isStreamMuted, setIsStreamMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const effectiveMuted =
+  const effectiveAudioMuted =
     share.isLocal || isDeafened || isStreamMuted || volumePercent === 0;
 
   useEffect(() => {
@@ -43,33 +50,60 @@ export function ScreenShareTile({
       return;
     }
     videoEl.srcObject = share.stream;
-    void videoEl.play().catch(() => undefined);
+    void videoEl.play().catch((err) => console.warn("[screen-video] play() failed:", err));
     return () => {
+      videoEl.pause();
       if (videoEl.srcObject === share.stream) {
         videoEl.srcObject = null;
       }
     };
-  }, [share.stream]);
+  }, [share.stream, share.videoTrackId]);
 
   useEffect(() => {
-    const videoEl = videoRef.current;
-    if (!videoEl) {
+    const audioEl = audioRef.current;
+    if (!audioEl) {
       return;
     }
-    videoEl.volume = Math.min(1, Math.max(0, volumePercent / 100));
-    videoEl.muted = effectiveMuted;
-  }, [volumePercent, effectiveMuted]);
+    const streamAudio = share.isLocal ? null : share.audioStream;
+    if (!streamAudio) {
+      audioEl.pause();
+      audioEl.srcObject = null;
+      return;
+    }
+    audioEl.srcObject = streamAudio;
+    audioEl.volume = Math.min(1, Math.max(0, volumePercent / 100));
+    audioEl.muted = effectiveAudioMuted;
+    void audioEl.play().catch((err) => console.warn("[screen-audio] play() failed:", err));
+    return () => {
+      audioEl.pause();
+      if (audioEl.srcObject === streamAudio) {
+        audioEl.srcObject = null;
+      }
+    };
+  }, [share.isLocal, share.audioStream, share.audioTrackId]);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+    if (!audioEl) {
+      return;
+    }
+    audioEl.volume = Math.min(1, Math.max(0, volumePercent / 100));
+    audioEl.muted = effectiveAudioMuted;
+    if (!effectiveAudioMuted && audioEl.paused && audioEl.srcObject) {
+      void audioEl.play().catch((err) => console.warn("[screen-audio] resume play() failed:", err));
+    }
+  }, [volumePercent, effectiveAudioMuted]);
 
   useEffect(() => {
     if (share.isLocal || !sinkIdSupported) {
       return;
     }
-    const videoEl = videoRef.current as SinkIdCapableVideoElement | null;
-    if (!videoEl || typeof videoEl.setSinkId !== "function") {
+    const audioEl = audioRef.current as SinkIdCapableAudioElement | null;
+    if (!audioEl || typeof audioEl.setSinkId !== "function") {
       return;
     }
-    void videoEl.setSinkId(outputDeviceId || "default").catch(() => undefined);
-  }, [share.isLocal, sinkIdSupported, outputDeviceId]);
+    void audioEl.setSinkId(outputDeviceId || "default").catch(() => undefined);
+  }, [share.isLocal, share.audioStream, sinkIdSupported, outputDeviceId]);
 
   useEffect(() => {
     const doc = document as FullscreenCapableDocument;
@@ -94,11 +128,8 @@ export function ScreenShareTile({
     const current = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
     try {
       if (current === target) {
-        if (typeof doc.exitFullscreen === "function") {
-          await doc.exitFullscreen();
-        } else if (typeof doc.webkitExitFullscreen === "function") {
-          await doc.webkitExitFullscreen();
-        }
+        if (typeof doc.exitFullscreen === "function") await doc.exitFullscreen();
+        else if (typeof doc.webkitExitFullscreen === "function") await doc.webkitExitFullscreen();
       } else if (typeof target.requestFullscreen === "function") {
         await target.requestFullscreen();
       } else if (typeof target.webkitRequestFullscreen === "function") {
@@ -118,40 +149,42 @@ export function ScreenShareTile({
         ref={videoRef}
         autoPlay
         playsInline
-        muted={effectiveMuted}
+        muted
         className="h-full w-full flex-1 bg-black object-contain"
       />
+      {!share.isLocal && (
+        <audio
+          ref={audioRef}
+          autoPlay
+          playsInline
+          muted={effectiveAudioMuted}
+        />
+      )}
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 py-2.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <UserAvatar
-            username={share.username}
-            avatarUrl={share.avatarUrl}
-            sizeClass="h-6 w-6"
-            textSizeClass="text-[11px]"
-          />
+          <UserAvatar username={share.username} avatarUrl={share.avatarUrl} sizeClass="h-6 w-6" textSizeClass="text-[11px]" />
           <span className="truncate text-xs font-semibold text-white drop-shadow">
             {share.username}
             {share.isLocal ? " (Vous)" : ""}
           </span>
         </div>
 
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase shadow">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-          EN DIRECT
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase shadow">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+            EN DIRECT
+          </span>
+          <StreamStatsBadge share={share} getStreamStats={getStreamStats} />
+        </div>
       </div>
 
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           {share.isLocal ? (
-            <span className="text-[11px] font-medium text-zinc-300">
-              Aperçu local (muet)
-            </span>
+            <span className="text-[11px] font-medium text-zinc-300">Aperçu local (muet)</span>
           ) : !share.hasAudio ? (
-            <span className="text-[11px] font-medium text-zinc-400">
-              Sans audio de partage
-            </span>
+            <span className="text-[11px] font-medium text-zinc-400">Sans audio de partage</span>
           ) : (
             <>
               <button
@@ -161,7 +194,7 @@ export function ScreenShareTile({
                 aria-label={isStreamMuted ? "Activer le son du stream" : "Couper le son du stream"}
                 className="cursor-pointer rounded p-1 text-zinc-200 transition hover:bg-white/10 hover:text-white"
               >
-                {effectiveMuted ? (
+                {effectiveAudioMuted ? (
                   <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 text-rose-400">
                     <path d="M9.547 3.062A.75.75 0 0110 3.75v12.5a.75.75 0 01-1.264.546L4.703 13H3.167a.75.75 0 01-.7-.48A6.985 6.985 0 012 10c0-.887.165-1.737.468-2.52a.75.75 0 01.7-.48h1.535l4.033-3.796a.75.75 0 01.811-.142zM13.28 7.22a.75.75 0 10-1.06 1.06L13.94 10l-1.72 1.72a.75.75 0 101.06 1.06L15 11.06l1.72 1.72a.75.75 0 101.06-1.06L16.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L15 8.94l-1.72-1.72z" />
                   </svg>
@@ -180,9 +213,7 @@ export function ScreenShareTile({
                 onChange={(event) => {
                   const next = Number(event.target.value);
                   setVolumePercent(next);
-                  if (next > 0 && isStreamMuted) {
-                    setIsStreamMuted(false);
-                  }
+                  if (next > 0 && isStreamMuted) setIsStreamMuted(false);
                 }}
                 aria-label={`Volume du stream de ${share.username}`}
                 className="h-1.5 w-24 cursor-pointer accent-indigo-500"

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import {
   MAX_P2P_PARTICIPANTS,
+  type ScreenShareProfile,
   type VoiceAudioDevice,
   type VoiceSessionSnapshot,
 } from "../../core/webrtc/types";
 import { AudioDeviceSelector } from "./AudioDeviceSelector";
+import { ScreenShareControls } from "./ScreenShareControls";
 
 interface VoiceControlPanelProps {
   snapshot: VoiceSessionSnapshot;
@@ -14,6 +16,7 @@ interface VoiceControlPanelProps {
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onToggleScreenShare: () => Promise<void>;
+  onChangeScreenShareProfile: (profile: ScreenShareProfile) => void;
   onDisconnect: () => Promise<void>;
   onSelectInputDevice: (deviceId: string) => Promise<void>;
   onSelectOutputDevice: (deviceId: string) => Promise<void>;
@@ -64,6 +67,7 @@ export function VoiceControlPanel({
   onToggleMute,
   onToggleDeafen,
   onToggleScreenShare,
+  onChangeScreenShareProfile,
   onDisconnect,
   onSelectInputDevice,
   onSelectOutputDevice,
@@ -162,27 +166,14 @@ export function VoiceControlPanel({
         </div>
       )}
 
-      <button
-        type="button"
+      <ScreenShareControls
         disabled={snapshot.phase !== "connected" || snapshot.isStartingScreenShare}
-        onClick={() => void onToggleScreenShare()}
-        className={`mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
-          snapshot.isScreenSharing
-            ? "border-rose-500/60 bg-rose-950/60 text-rose-200 hover:bg-rose-900/70"
-            : "border-indigo-500/40 bg-indigo-950/40 text-indigo-200 hover:bg-indigo-900/50 hover:text-white"
-        }`}
-      >
-        <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 shrink-0">
-          <path d="M2 4.25A2.25 2.25 0 014.25 2h11.5A2.25 2.25 0 0118 4.25v8.5A2.25 2.25 0 0115.75 15h-3.105a3.501 3.501 0 001.1 1.677A.75.75 0 0113.26 18H6.74a.75.75 0 01-.484-1.323A3.501 3.501 0 007.355 15H4.25A2.25 2.25 0 012 12.75v-8.5z" />
-        </svg>
-        <span>
-          {snapshot.isStartingScreenShare
-            ? "Ouverture du sélecteur..."
-            : snapshot.isScreenSharing
-              ? "Arrêter le partage"
-              : "Partager l'écran"}
-        </span>
-      </button>
+        isScreenSharing={snapshot.isScreenSharing}
+        isStartingScreenShare={snapshot.isStartingScreenShare}
+        screenShareProfile={snapshot.screenShareProfile}
+        onToggleScreenShare={onToggleScreenShare}
+        onChangeProfile={onChangeScreenShareProfile}
+      />
 
       <div className="mt-1.5 flex items-center gap-1.5">
         <button

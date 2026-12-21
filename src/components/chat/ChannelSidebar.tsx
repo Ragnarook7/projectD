@@ -221,6 +221,7 @@ export function ChannelSidebar({
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
         onToggleScreenShare={onToggleScreenShare}
+        onChangeScreenShareProfile={voice.setScreenShareProfile}
         onDisconnect={voice.disconnectVoice}
         onSelectInputDevice={voice.selectInputDevice}
         onSelectOutputDevice={voice.selectOutputDevice}

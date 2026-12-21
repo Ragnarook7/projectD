@@ -6,6 +6,7 @@ import {
 } from "./audioDevices";
 import { P2PMeshEngine } from "./p2pMeshEngine";
 import { detachAndStopScreenStream, stopTracks } from "./screenCapture";
+import type { ScreenShareProfile } from "./types";
 import type { VoiceActivityMonitor } from "./vadMonitor";
 import type { VoicePresenceService } from "./voicePresence";
 import { VoiceSignalingChannel } from "./voiceSignaling";
@@ -38,6 +39,7 @@ export function disposeVoiceResources(
   resources: VoiceActiveResources,
   remoteSinks: RemoteAudioSinkManager,
   vadMonitor: VoiceActivityMonitor,
+  preserveAudioContext = false,
 ): void {
   if (resources.meshEngine) {
     resources.meshEngine.destroy();
@@ -48,7 +50,11 @@ export function disposeVoiceResources(
     resources.signaling = null;
   }
   remoteSinks.clearAll();
-  vadMonitor.clearAll();
+  if (preserveAudioContext) {
+    vadMonitor.clearSources();
+  } else {
+    vadMonitor.clearAll();
+  }
   if (resources.localStream) {
     stopMediaStreamTracks(resources.localStream);
     resources.localStream = null;
@@ -65,8 +71,9 @@ export async function teardownVoiceSession(
   remoteSinks: RemoteAudioSinkManager,
   vadMonitor: VoiceActivityMonitor,
   presenceService: VoicePresenceService,
+  preserveAudioContext = false,
 ): Promise<void> {
-  disposeVoiceResources(resources, remoteSinks, vadMonitor);
+  disposeVoiceResources(resources, remoteSinks, vadMonitor, preserveAudioContext);
   await presenceService.untrack();
 }
 
@@ -77,6 +84,7 @@ export async function startVoiceSignalingAndMesh(params: {
   localUsername: string;
   localAvatarUrl: string | null;
   localStream: MediaStream;
+  screenShareProfile: ScreenShareProfile;
   outputDeviceId: string;
   isMuted: boolean;
   isDeafened: boolean;
@@ -105,6 +113,7 @@ export async function startVoiceSignalingAndMesh(params: {
     channelId: params.channelId,
     localUserId: params.localUserId,
     localStream: params.localStream,
+    screenShareProfile: params.screenShareProfile,
     outputDeviceId: params.outputDeviceId,
     deafened: params.isDeafened,
     remoteSinks: params.remoteSinks,
@@ -148,6 +157,7 @@ export async function acquireAndStartVoiceSession(params: {
   localUsername: string;
   localAvatarUrl: string | null;
   inputDeviceId: string;
+  screenShareProfile: ScreenShareProfile;
   outputDeviceId: string;
   isMuted: boolean;
   isDeafened: boolean;

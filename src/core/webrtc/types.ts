@@ -44,12 +44,28 @@ export interface VoicePeerState {
   isScreenSharing: boolean;
 }
 
+export type ScreenShareProfile = "motion" | "detail";
+
+export interface StreamDiagnosticStats {
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  bitrateMbps: number | null;
+  videoCodec: string | null;
+  packetLossPercent: number | null;
+  packetsLost: number | null;
+  audioState: "actif" | "absent";
+}
+
 export interface ScreenShareStream {
   id: string;
   userId: string;
   username: string;
   avatarUrl: string | null;
   stream: MediaStream;
+  audioStream: MediaStream | null;
+  videoTrackId: string | null;
+  audioTrackId: string | null;
   isLocal: boolean;
   hasAudio: boolean;
 }
@@ -63,6 +79,7 @@ export interface VoiceSessionSnapshot {
   isDeafened: boolean;
   isScreenSharing: boolean;
   isStartingScreenShare: boolean;
+  screenShareProfile: ScreenShareProfile;
   latencyMs: number | null;
   errorMessage: string | null;
   peers: VoicePeerState[];

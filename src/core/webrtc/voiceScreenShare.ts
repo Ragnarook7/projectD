@@ -1,9 +1,10 @@
 import {
+  applyScreenTrackProfile,
   captureScreenShareStream,
   detachAndStopScreenStream,
   formatScreenShareError,
 } from "./screenCapture";
-import type { ScreenShareStream } from "./types";
+import type { ScreenShareProfile, ScreenShareStream } from "./types";
 import type { VoicePresenceService } from "./voicePresence";
 import type { VoiceActiveResources } from "./voiceSessionResources";
 
@@ -15,15 +16,20 @@ export function buildAllScreenStreams(params: {
 }): ScreenShareStream[] {
   const streams: ScreenShareStream[] = [];
   const localScreen = params.resources.screenStream;
-  if (localScreen && localScreen.getVideoTracks().some((t) => t.readyState !== "ended")) {
+  const localVideoTrack = localScreen?.getVideoTracks().find((t) => t.readyState !== "ended");
+  if (localScreen && localVideoTrack) {
+    const localAudioTracks = localScreen.getAudioTracks().filter((t) => t.readyState !== "ended");
     streams.push({
       id: `local:${localScreen.id}`,
       userId: params.localUserId,
       username: params.localUsername,
       avatarUrl: params.localAvatarUrl,
       stream: localScreen,
+      audioStream: localAudioTracks.length > 0 ? new MediaStream(localAudioTracks) : null,
+      videoTrackId: localVideoTrack.id,
+      audioTrackId: localAudioTracks[0]?.id ?? null,
       isLocal: true,
-      hasAudio: localScreen.getAudioTracks().some((t) => t.readyState !== "ended"),
+      hasAudio: localAudioTracks.length > 0,
     });
   }
   if (params.resources.meshEngine) {
@@ -49,10 +55,19 @@ export function stopLocalScreenShare(params: {
   return true;
 }
 
+export function applyScreenProfileLive(
+  resources: VoiceActiveResources,
+  profile: ScreenShareProfile,
+): void {
+  applyScreenTrackProfile(resources.screenStream, profile);
+  resources.meshEngine?.setScreenShareProfile(profile);
+}
+
 /**
  * Lance la capture écran sans await préalable afin de préserver l'activation utilisateur.
  */
 export async function acquireAndAttachScreenShare(params: {
+  profile: ScreenShareProfile;
   resources: VoiceActiveResources;
   presenceService: VoicePresenceService;
   isStillActive: () => boolean;
@@ -60,7 +75,7 @@ export async function acquireAndAttachScreenShare(params: {
 }): Promise<{ ok: true } | { ok: false; cancelled: boolean; errorMessage: string }> {
   let stream: MediaStream;
   try {
-    stream = await captureScreenShareStream();
+    stream = await captureScreenShareStream(params.profile);
   } catch (error) {
     if (!params.isStillActive()) {
       return { ok: false, cancelled: true, errorMessage: "" };

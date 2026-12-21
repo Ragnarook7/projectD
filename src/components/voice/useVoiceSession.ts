@@ -9,7 +9,9 @@ import {
   loadSavedAudioDevices,
 } from "../../core/webrtc/audioDevices";
 import type {
+  ScreenShareProfile,
   ScreenShareStream,
+  StreamDiagnosticStats,
   VoiceAudioDevice,
   VoicePresenceMember,
   VoiceSessionSnapshot,
@@ -27,6 +29,7 @@ function buildInitialSnapshot(): VoiceSessionSnapshot {
     isDeafened: false,
     isScreenSharing: false,
     isStartingScreenShare: false,
+    screenShareProfile: "motion",
     latencyMs: null,
     errorMessage: null,
     peers: [],
@@ -155,6 +158,20 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
     await machineRef.current?.toggleScreenShare();
   }, []);
 
+  const setScreenShareProfile = useCallback((profile: ScreenShareProfile) => {
+    machineRef.current?.setScreenShareProfile(profile);
+  }, []);
+
+  const getStreamStats = useCallback(
+    async (share: ScreenShareStream): Promise<StreamDiagnosticStats | null> => {
+      if (!machineRef.current) {
+        return null;
+      }
+      return machineRef.current.getStreamStats(share);
+    },
+    [],
+  );
+
   const selectInputDevice = useCallback(async (deviceId: string) => {
     await machineRef.current?.setInputDevice(deviceId);
   }, []);
@@ -190,6 +207,8 @@ export function useVoiceSession(client: AppSupabaseClient, profile: Profile) {
     toggleMute,
     toggleDeafen,
     toggleScreenShare,
+    setScreenShareProfile,
+    getStreamStats,
     selectInputDevice,
     selectOutputDevice,
     handleVoiceChannelDeleted,

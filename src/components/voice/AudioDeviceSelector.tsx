@@ -90,11 +90,18 @@ export function AudioDeviceSelector({
           id={compact ? "quick-audio-input" : "settings-audio-input"}
           value={selectedInputDeviceId}
           onChange={(event) => void handleInputChange(event.target.value)}
+          style={{ colorScheme: "dark" }}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
         >
-          <option value="default">Microphone par défaut du système</option>
+          <option value="default" className="bg-zinc-900 text-zinc-100">
+            Microphone par défaut du système
+          </option>
           {inputs.map((device) => (
-            <option key={device.deviceId} value={device.deviceId}>
+            <option
+              key={device.deviceId}
+              value={device.deviceId}
+              className="bg-zinc-900 text-zinc-100"
+            >
               {device.label}
             </option>
           ))}
@@ -113,11 +120,18 @@ export function AudioDeviceSelector({
             id={compact ? "quick-audio-output" : "settings-audio-output"}
             value={selectedOutputDeviceId}
             onChange={(event) => void handleOutputChange(event.target.value)}
+            style={{ colorScheme: "dark" }}
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
           >
-            <option value="default">Sortie par défaut du système</option>
+            <option value="default" className="bg-zinc-900 text-zinc-100">
+              Sortie par défaut du système
+            </option>
             {outputs.map((device) => (
-              <option key={device.deviceId} value={device.deviceId}>
+              <option
+                key={device.deviceId}
+                value={device.deviceId}
+                className="bg-zinc-900 text-zinc-100"
+              >
                 {device.label}
               </option>
             ))}

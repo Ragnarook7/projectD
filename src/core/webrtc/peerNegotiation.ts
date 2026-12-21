@@ -5,13 +5,16 @@ import {
   type RemoteScreenEntry,
 } from "./peerRemoteMedia";
 import {
+  applyCodecPreferencesToScreenSenders,
   attachLocalScreenTracks,
+  collectScreenAudioOpusOptions,
   type PeerLocalScreenContext,
 } from "./peerScreenShare";
 import { prioritizeOpus48kHz } from "./sdpOpus";
 import {
   VOICE_ICE_SERVERS,
   type PeerConnectionStatus,
+  type ScreenShareProfile,
   type VoicePresenceMember,
   type VoiceSignalPayload,
 } from "./types";
@@ -50,6 +53,7 @@ export function createManagedPeer(params: {
   member: VoicePresenceMember;
   localStream: MediaStream;
   screenStream: MediaStream | null;
+  screenShareProfile: ScreenShareProfile;
   queuedIce: RTCIceCandidateInit[];
   onIceCandidate: (candidate: RTCIceCandidateInit) => void;
   onRemoteMicStream: (stream: MediaStream) => void;
@@ -63,7 +67,9 @@ export function createManagedPeer(params: {
     micStreamId: null,
     micSender: null,
     screenSenders: [],
+    screenAudioTrackIds: new Set<string>(),
     remoteScreenStreams: new Map<string, RemoteScreenEntry>(),
+    pendingScreenAudio: new Map<string, MediaStreamTrack[]>(),
     hasRemoteDescription: false,
     pendingIceCandidates: params.queuedIce,
     connectionState: "new",
@@ -79,7 +85,7 @@ export function createManagedPeer(params: {
     if (!managed.micSender) managed.micSender = sender;
   }
   if (params.screenStream) {
-    attachLocalScreenTracks(managed, params.screenStream);
+    attachLocalScreenTracks(managed, params.screenStream, params.screenShareProfile);
   }
 
   pc.onicecandidate = (event) => {
@@ -122,9 +128,13 @@ export async function sendOfferToPeer(params: {
   }
   peer.makingOffer = true;
   try {
+    applyCodecPreferencesToScreenSenders(peer);
     const offer = await peer.pc.createOffer({ iceRestart });
     if (isPeerClosed(peer.pc) || peer.pc.signalingState !== "stable") return false;
-    const tunedSdp = prioritizeOpus48kHz(offer.sdp ?? "");
+    const tunedSdp = prioritizeOpus48kHz(
+      offer.sdp ?? "",
+      collectScreenAudioOpusOptions(peer),
+    );
     await peer.pc.setLocalDescription({ type: "offer", sdp: tunedSdp });
     await sendSignal({
       type: "offer",
@@ -165,9 +175,13 @@ export async function handleIncomingOffer(params: {
   await flushPendingIceCandidates(peer);
   if (isPeerClosed(peer.pc)) return "ignored";
 
+  applyCodecPreferencesToScreenSenders(peer);
   const answer = await peer.pc.createAnswer();
   if (isPeerClosed(peer.pc)) return "ignored";
-  const tunedSdp = prioritizeOpus48kHz(answer.sdp ?? "");
+  const tunedSdp = prioritizeOpus48kHz(
+    answer.sdp ?? "",
+    collectScreenAudioOpusOptions(peer),
+  );
   await peer.pc.setLocalDescription({ type: "answer", sdp: tunedSdp });
   await sendSignal({
     type: "answer",
@@ -211,6 +225,7 @@ export function disposeManagedPeer(peer: ManagedPeer): void {
   peer.pc.onconnectionstatechange = null;
   clearRemoteScreenEntries(peer);
   peer.screenSenders.length = 0;
+  peer.screenAudioTrackIds.clear();
   peer.micSender = null;
   peer.pc.close();
 }

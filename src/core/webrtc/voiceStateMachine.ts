@@ -1,15 +1,12 @@
 import type { AppSupabaseClient } from "../supabase/client";
 import { RemoteAudioSinkManager, loadSavedAudioDevices, saveInputDeviceId, saveOutputDeviceId } from "./audioDevices";
 import {
-  MAX_P2P_PARTICIPANTS,
-  type VoiceConnectionPhase,
-  type VoiceMachineCallbacks,
-  type VoicePresenceMember,
-  type VoiceSessionSnapshot,
+  MAX_P2P_PARTICIPANTS, type ScreenShareProfile, type ScreenShareStream, type StreamDiagnosticStats,
+  type VoiceConnectionPhase, type VoiceMachineCallbacks, type VoicePresenceMember, type VoiceSessionSnapshot,
 } from "./types";
 import { VoiceActivityMonitor } from "./vadMonitor";
 import { VoicePresenceService } from "./voicePresence";
-import { acquireAndAttachScreenShare, buildAllScreenStreams, stopLocalScreenShare } from "./voiceScreenShare";
+import { acquireAndAttachScreenShare, applyScreenProfileLive, buildAllScreenStreams, stopLocalScreenShare } from "./voiceScreenShare";
 import { acquireAndStartVoiceSession, disposeVoiceResources, setMediaStreamAudioEnabled, swapActiveInputDevice, teardownVoiceSession, type VoiceActiveResources } from "./voiceSessionResources";
 
 export class VoiceStateMachine {
@@ -31,6 +28,7 @@ export class VoiceStateMachine {
   private selfMuted = false;
   private deafened = false;
   private isStartingScreenShare = false;
+  private screenShareProfile: ScreenShareProfile = "motion";
   private errorMessage: string | null = null;
   private selectedInputDeviceId: string;
   private selectedOutputDeviceId: string;
@@ -60,7 +58,7 @@ export class VoiceStateMachine {
       phase: this.phase, channelId: this.channelId, channelName: this.channelName, topology: "p2p",
       isMuted: this.effectiveMuted(), isDeafened: this.deafened,
       isScreenSharing: this.resources.screenStream !== null, isStartingScreenShare: this.isStartingScreenShare,
-      latencyMs: this.resources.meshEngine?.getAverageLatencyMs() ?? null, errorMessage: this.errorMessage,
+      screenShareProfile: this.screenShareProfile, latencyMs: this.resources.meshEngine?.getAverageLatencyMs() ?? null, errorMessage: this.errorMessage,
       peers: this.resources.meshEngine?.getPeerStates() ?? [],
       selectedInputDeviceId: this.selectedInputDeviceId, selectedOutputDeviceId: this.selectedOutputDeviceId,
     };
@@ -91,21 +89,20 @@ export class VoiceStateMachine {
       return;
     }
 
+    // Débloque AudioContext immédiatement dans le geste utilisateur (clic salon vocal)
+    this.vadMonitor.resumeAudioContext();
     const myGen = ++this.generation;
     this.isStartingScreenShare = false;
-    await teardownVoiceSession(this.resources, this.remoteSinks, this.vadMonitor, this.presenceService);
+    await teardownVoiceSession(this.resources, this.remoteSinks, this.vadMonitor, this.presenceService, true);
     this.emitScreenStreams();
     if (myGen !== this.generation) return;
-    this.phase = "acquiring_media";
-    this.channelId = channelId;
-    this.channelName = channelName;
-    this.errorMessage = null;
+    this.phase = "acquiring_media"; this.channelId = channelId; this.channelName = channelName; this.errorMessage = null;
     this.emitSnapshot();
 
     const outcome = await acquireAndStartVoiceSession({
       client: this.client, channelId, localUserId: this.localUserId, localUsername: this.localUsername,
       localAvatarUrl: this.localAvatarUrl, inputDeviceId: this.selectedInputDeviceId, outputDeviceId: this.selectedOutputDeviceId,
-      isMuted: this.effectiveMuted(), isDeafened: this.deafened, resources: this.resources,
+      screenShareProfile: this.screenShareProfile, isMuted: this.effectiveMuted(), isDeafened: this.deafened, resources: this.resources,
       remoteSinks: this.remoteSinks, vadMonitor: this.vadMonitor, presenceService: this.presenceService,
       isCurrentGeneration: () => myGen === this.generation,
       onAcquiringDone: () => { this.phase = "connecting"; this.emitSnapshot(); },
@@ -152,7 +149,7 @@ export class VoiceStateMachine {
     this.errorMessage = null;
     this.emitSnapshot();
     const outcome = await acquireAndAttachScreenShare({
-      resources: this.resources, presenceService: this.presenceService,
+      profile: this.screenShareProfile, resources: this.resources, presenceService: this.presenceService,
       isStillActive: () => myGen === this.generation && this.phase === "connected",
       onTrackEnded: (endedStream) => { if (this.resources.screenStream === endedStream) this.stopScreenShare(); },
     });
@@ -163,10 +160,20 @@ export class VoiceStateMachine {
     this.emitSnapshot();
   }
 
+  setScreenShareProfile(profile: ScreenShareProfile): void {
+    if (this.screenShareProfile === profile) return;
+    this.screenShareProfile = profile;
+    applyScreenProfileLive(this.resources, profile);
+    this.emitSnapshot();
+  }
+
+  getStreamStats(share: ScreenShareStream): Promise<StreamDiagnosticStats | null> {
+    return this.resources.meshEngine?.getStreamStats(share) ?? Promise.resolve(null);
+  }
+
   stopScreenShare(): void {
     if (stopLocalScreenShare({ resources: this.resources, presenceService: this.presenceService })) {
-      this.emitScreenStreams();
-      this.emitSnapshot();
+      this.emitScreenStreams(); this.emitSnapshot();
     }
   }
 

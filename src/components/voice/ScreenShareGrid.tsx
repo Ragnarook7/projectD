@@ -1,4 +1,7 @@
-import type { ScreenShareStream } from "../../core/webrtc/types";
+import type {
+  ScreenShareStream,
+  StreamDiagnosticStats,
+} from "../../core/webrtc/types";
 import { ScreenShareTile } from "./ScreenShareTile";
 
 export type StreamLayoutMode = "split" | "focus" | "chat";
@@ -10,6 +13,7 @@ interface ScreenShareGridProps {
   sinkIdSupported: boolean;
   layout: Exclude<StreamLayoutMode, "chat">;
   onChangeLayout: (next: StreamLayoutMode) => void;
+  getStreamStats: (share: ScreenShareStream) => Promise<StreamDiagnosticStats | null>;
 }
 
 function getGridColumnsClass(count: number): string {
@@ -29,6 +33,7 @@ export function ScreenShareGrid({
   sinkIdSupported,
   layout,
   onChangeLayout,
+  getStreamStats,
 }: ScreenShareGridProps) {
   return (
     <section
@@ -93,6 +98,7 @@ export function ScreenShareGrid({
             isDeafened={isDeafened}
             outputDeviceId={outputDeviceId}
             sinkIdSupported={sinkIdSupported}
+            getStreamStats={getStreamStats}
           />
         ))}
       </div>

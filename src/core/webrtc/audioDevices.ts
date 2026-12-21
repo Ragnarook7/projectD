@@ -180,20 +180,25 @@ export class RemoteAudioSinkManager {
     if (!audio) {
       audio = document.createElement("audio");
       audio.autoplay = true;
+      audio.setAttribute("autoplay", "");
       audio.setAttribute("playsinline", "true");
+      (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
       this.ensureContainer().appendChild(audio);
       this.elements.set(userId, audio);
     }
 
     audio.srcObject = stream;
     audio.muted = deafened;
+    void audio.play().catch((err) => console.warn("[voice-audio] play() failed:", err));
     await this.applySinkId(audio, outputDeviceId);
-    await audio.play().catch(() => undefined);
   }
 
   setDeafened(deafened: boolean): void {
     for (const audio of this.elements.values()) {
       audio.muted = deafened;
+      if (!deafened && audio.paused && audio.srcObject) {
+        void audio.play().catch((err) => console.warn("[voice-audio] resume play() failed:", err));
+      }
     }
   }
 

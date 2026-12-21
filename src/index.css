@@ -1,1 +1,16 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+select {
+  color-scheme: dark;
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+select option {
+  background-color: #18181b;
+  color: #f4f4f5;
+}

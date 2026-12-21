@@ -1,9 +1,10 @@
 import type { RemoteAudioSinkManager } from "./audioDevices";
 import { createManagedPeer, disposeManagedPeer, handleIncomingAnswer, handleIncomingOffer, isManagedPeerDead, isPeerClosed, replacePeerAudioTrack, sendOfferToPeer, type ManagedPeer } from "./peerNegotiation";
 import { buildRemoteScreenShares, pruneInactiveRemoteScreenStreams } from "./peerRemoteMedia";
-import { applyBitrateToScreenSenders, attachLocalScreenTracks, detachLocalScreenTracks, hasUnnegotiatedLocalScreenTracks } from "./peerScreenShare";
+import { applyProfileToScreenSenders, attachLocalScreenTracks, detachLocalScreenTracks, hasUnnegotiatedLocalScreenTracks } from "./peerScreenShare";
 import { buildPeerStates, computeAverageLatencyMs, refreshManagedPeersRtt } from "./peerStats";
-import { MAX_P2P_PARTICIPANTS, type ScreenShareStream, type VoicePeerState, type VoicePresenceMember, type VoiceSignalPayload } from "./types";
+import { StreamStatsCollector } from "./streamStats";
+import { MAX_P2P_PARTICIPANTS, type ScreenShareProfile, type ScreenShareStream, type StreamDiagnosticStats, type VoicePeerState, type VoicePresenceMember, type VoiceSignalPayload } from "./types";
 import type { VoiceActivityMonitor } from "./vadMonitor";
 
 export interface P2PMeshCallbacks {
@@ -20,21 +21,24 @@ export class P2PMeshEngine {
   private readonly callbacks: P2PMeshCallbacks;
   private localStream: MediaStream;
   private screenStream: MediaStream | null = null;
+  private screenShareProfile: ScreenShareProfile;
   private outputDeviceId: string;
   private deafened: boolean;
   private readonly peers = new Map<string, ManagedPeer>();
   private readonly earlyIceQueues = new Map<string, RTCIceCandidateInit[]>();
+  private readonly streamStats = new StreamStatsCollector();
   private statsIntervalId: number | null = null;
   private destroyed = false;
 
   constructor(params: {
     channelId: string; localUserId: string; localStream: MediaStream;
-    outputDeviceId: string; deafened: boolean; remoteSinks: RemoteAudioSinkManager;
-    vadMonitor: VoiceActivityMonitor; callbacks: P2PMeshCallbacks;
+    screenShareProfile: ScreenShareProfile; outputDeviceId: string; deafened: boolean;
+    remoteSinks: RemoteAudioSinkManager; vadMonitor: VoiceActivityMonitor; callbacks: P2PMeshCallbacks;
   }) {
     this.channelId = params.channelId;
     this.localUserId = params.localUserId;
     this.localStream = params.localStream;
+    this.screenShareProfile = params.screenShareProfile;
     this.outputDeviceId = params.outputDeviceId;
     this.deafened = params.deafened;
     this.remoteSinks = params.remoteSinks;
@@ -77,7 +81,8 @@ export class P2PMeshEngine {
     const queuedIce = this.earlyIceQueues.get(member.userId) ?? [];
     this.earlyIceQueues.delete(member.userId);
     const managed = createManagedPeer({
-      member, localStream: this.localStream, screenStream: this.screenStream, queuedIce,
+      member, localStream: this.localStream, screenStream: this.screenStream,
+      screenShareProfile: this.screenShareProfile, queuedIce,
       onIceCandidate: (candidate) => {
         if (this.destroyed) return;
         void this.callbacks.sendSignal({ type: "ice-candidate", fromUserId: this.localUserId, toUserId: member.userId, channelId: this.channelId, candidate });
@@ -118,7 +123,7 @@ export class P2PMeshEngine {
 
   private afterNegotiationSettled(peer: ManagedPeer): void {
     if (this.destroyed) return;
-    applyBitrateToScreenSenders(peer);
+    applyProfileToScreenSenders(peer, this.screenShareProfile);
     if (pruneInactiveRemoteScreenStreams(peer)) this.callbacks.onRemoteScreenStreamsUpdated();
     if (!peer.makingOffer && peer.pc.signalingState === "stable" && (peer.pendingNegotiation || hasUnnegotiatedLocalScreenTracks(peer, this.screenStream))) {
       peer.pendingNegotiation = false;
@@ -173,11 +178,25 @@ export class P2PMeshEngine {
   setScreenStream(stream: MediaStream | null): void {
     if (this.destroyed) return;
     this.screenStream = stream;
+    if (!stream) this.streamStats.clearAll();
     for (const peer of this.peers.values()) {
       const detached = detachLocalScreenTracks(peer);
-      const attached = stream ? attachLocalScreenTracks(peer, stream) : false;
+      const attached = stream ? attachLocalScreenTracks(peer, stream, this.screenShareProfile) : false;
       if (detached || attached) void this.dispatchOffer(peer, false);
     }
+  }
+
+  setScreenShareProfile(profile: ScreenShareProfile): void {
+    this.screenShareProfile = profile;
+    for (const peer of this.peers.values()) applyProfileToScreenSenders(peer, profile);
+  }
+
+  async getStreamStats(share: ScreenShareStream): Promise<StreamDiagnosticStats | null> {
+    if (this.destroyed) return null;
+    const peer = share.isLocal
+      ? Array.from(this.peers.values()).find((p) => p.pc.connectionState === "connected") ?? this.peers.values().next().value
+      : this.peers.get(share.userId);
+    return this.streamStats.readStats({ share, pc: peer?.pc ?? null }).catch(() => null);
   }
 
   async replaceLocalStream(newStream: MediaStream): Promise<void> {
@@ -225,6 +244,7 @@ export class P2PMeshEngine {
     this.screenStream = null;
     if (this.statsIntervalId !== null) { window.clearInterval(this.statsIntervalId); this.statsIntervalId = null; }
     for (const userId of Array.from(this.peers.keys())) this.removePeer(userId);
+    this.streamStats.clearAll();
     this.earlyIceQueues.clear();
   }
 }
